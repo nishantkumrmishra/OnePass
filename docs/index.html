@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OnePass — Local-First Windows Desktop Password Manager</title>
+    <meta
+      name="description"
+      content="Local-first, encrypted Windows desktop password manager built with Tauri 2, Rust, React 19, and TypeScript. Argon2id, XChaCha20-Poly1305, .onekey keyfiles, and Windows Hello."
+    />
+    <link rel="icon" type="image/png" href="./assets/icon.png" />
+    <style>
+      :root {
+        --bg: #f5f6f8;
+        --surface: #ffffff;
+        --surface-alt: #f9fafb;
+        --border: #e4e7ec;
+        --border-strong: #d0d5dd;
+        --text: #111827;
+        --text-muted: #4b5563;
+        --text-subtle: #6b7280;
+        --accent: #175ddc;
+        --accent-hover: #134eb8;
+        --accent-soft: rgba(23, 93, 220, 0.1);
+        --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+        --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08);
+        --radius: 12px;
+      }
+
+      [data-theme="dark"] {
+        --bg: #141518;
+        --surface: #1d1f24;
+        --surface-alt: #252830;
+        --border: #2e323b;
+        --border-strong: #3c424e;
+        --text: #f3f4f6;
+        --text-muted: #b3b9c5;
+        --text-subtle: #8b93a1;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --accent-soft: rgba(59, 130, 246, 0.14);
+        --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+        --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.35);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        backdrop-filter: blur(14px);
+        background: color-mix(in srgb, var(--surface) 86%, transparent);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .container {
+        width: 100%;
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+
+      .topbar-inner {
+        height: 62px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text);
+        font-weight: 650;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand img {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        display: block;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        font-size: 14px;
+      }
+
+      .nav-links a {
+        color: var(--text-muted);
+        font-weight: 500;
+      }
+
+      .nav-links a:hover {
+        color: var(--text);
+        text-decoration: none;
+      }
+
+      .theme-btn {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .theme-btn:hover {
+        border-color: var(--border-strong);
+        background: var(--surface-alt);
+      }
+
+      .hero {
+        padding: 64px 0 42px;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12.5px;
+        font-weight: 600;
+        margin-bottom: 18px;
+      }
+
+      h1 {
+        margin: 0 0 14px;
+        font-size: clamp(32px, 5vw, 46px);
+        line-height: 1.15;
+        letter-spacing: -0.025em;
+      }
+
+      .hero-sub {
+        margin: 0 0 28px;
+        max-width: 720px;
+        color: var(--text-muted);
+        font-size: 17px;
+      }
+
+      .cta-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 38px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 42px;
+        padding: 0 18px;
+        border-radius: 9px;
+        font-size: 14px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: var(--shadow-sm);
+        transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+      }
+
+      .btn:hover {
+        text-decoration: none;
+        border-color: var(--border-strong);
+        background: var(--surface-alt);
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+        border-color: var(--accent-hover);
+        color: #ffffff;
+      }
+
+      .hero-shot {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 10px;
+        box-shadow: var(--shadow-md);
+      }
+
+      .hero-shot img {
+        width: 100%;
+        height: auto;
+        border-radius: 10px;
+        display: block;
+      }
+
+      section {
+        padding: 44px 0;
+      }
+
+      .section-title {
+        margin: 0 0 8px;
+        font-size: 26px;
+        letter-spacing: -0.015em;
+      }
+
+      .section-desc {
+        margin: 0 0 26px;
+        color: var(--text-muted);
+        max-width: 700px;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 20px;
+        box-shadow: var(--shadow-sm);
+      }
+
+      .card h3 {
+        margin: 0 0 8px;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+      }
+
+      .card p {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 14px;
+      }
+
+      .gallery-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: var(--shadow-sm);
+      }
+
+      .gallery-card img {
+        width: 100%;
+        height: auto;
+        display: block;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .gallery-meta {
+        padding: 14px 16px;
+      }
+
+      .gallery-meta h3 {
+        margin: 0 0 4px;
+        font-size: 15px;
+      }
+
+      .gallery-meta p {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 13.5px;
+      }
+
+      .specs-table {
+        width: 100%;
+        border-collapse: collapse;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        overflow: hidden;
+        box-shadow: var(--shadow-sm);
+      }
+
+      .specs-table th,
+      .specs-table td {
+        text-align: left;
+        padding: 13px 16px;
+        border-bottom: 1px solid var(--border);
+        font-size: 14px;
+      }
+
+      .specs-table th {
+        width: 240px;
+        color: var(--text);
+        background: var(--surface-alt);
+        font-weight: 600;
+      }
+
+      .specs-table td {
+        color: var(--text-muted);
+      }
+
+      .specs-table tr:last-child th,
+      .specs-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      code {
+        font-family: Consolas, "Cascadia Code", monospace;
+        font-size: 0.9em;
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: var(--surface-alt);
+        border: 1px solid var(--border);
+        color: var(--text);
+      }
+
+      footer {
+        margin-top: 28px;
+        padding: 28px 0 44px;
+        border-top: 1px solid var(--border);
+        color: var(--text-subtle);
+        font-size: 13.5px;
+      }
+
+      .footer-inner {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      @media (max-width: 900px) {
+        .grid-3 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 680px) {
+        .nav-links a.hide-sm {
+          display: none;
+        }
+        .grid-3,
+        .grid-2 {
+          grid-template-columns: 1fr;
+        }
+        .specs-table th {
+          width: 140px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="#top">
+          <img src="./assets/icon.png" alt="OnePass icon" />
+          <span>OnePass</span>
+        </a>
+        <nav class="nav-links">
+          <a class="hide-sm" href="#features">Features</a>
+          <a class="hide-sm" href="#screenshots">Screenshots</a>
+          <a class="hide-sm" href="#security">Security</a>
+          <a href="https://github.com/nishantkumrmishra/OnePass/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/nishantkumrmishra/OnePass" target="_blank" rel="noopener">GitHub</a>
+          <button id="themeToggle" class="theme-btn" type="button">Dark Mode</button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top" class="container">
+      <section class="hero">
+        <div class="pill">v0.1.0 Public Beta · Windows Desktop</div>
+        <h1>Local-first password security with Windows 11 Fluent clarity.</h1>
+        <p class="hero-sub">
+          OnePass stores your logins, 2FA authenticator codes, cards, identities, SSH keys, and secure notes inside an
+          authenticated local <code>.onepass</code> vault powered by Argon2id, XChaCha20-Poly1305, Tauri 2, and Rust.
+        </p>
+        <div class="cta-row">
+          <a
+            class="btn btn-primary"
+            href="https://github.com/nishantkumrmishra/OnePass/releases/latest"
+            target="_blank"
+            rel="noopener"
+          >
+            Download 0.1.0 Public Beta
+          </a>
+          <a
+            class="btn"
+            href="https://github.com/nishantkumrmishra/OnePass"
+            target="_blank"
+            rel="noopener"
+          >
+            View Source on GitHub
+          </a>
+          <a
+            class="btn"
+            href="https://github.com/nishantkumrmishra/OnePass/blob/main/docs/PROGRESS.md"
+            target="_blank"
+            rel="noopener"
+          >
+            Architecture &amp; Progress
+          </a>
+        </div>
+        <div class="hero-shot">
+          <img
+            src="./assets/home-overview-light.png"
+            alt="OnePass Security Overview in Light Mode"
+          />
+        </div>
+      </section>
+
+      <section id="features">
+        <h2 class="section-title">Designed for daily desktop speed</h2>
+        <p class="section-desc">
+          Built around a clean Windows 11 Fluent layout with Light and Dark themes, collapsible navigation, keyboard
+          shortcuts, and universal mouse Back/Forward navigation.
+        </p>
+        <div class="grid-3">
+          <div class="card">
+            <h3>Encrypted Local Vaults</h3>
+            <p>
+              Store your encrypted <code>.onepass</code> vault in AppData, a custom folder, or a removable USB pen
+              drive with atomic writes and automatic <code>.bak</code> rotation.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Combined Logins &amp; Live TOTP</h3>
+            <p>
+              Inspect credentials, one-click icon copy controls, offline zxcvbn strength audits, anonymous k-anonymity
+              breach checks, and live 2FA TOTP countdown codes together.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Synced Password Generator</h3>
+            <p>
+              Cryptographically random generation using Web Crypto CSPRNG with persisted length, minimum numbers/symbols,
+              history tracking, and direct reuse inside the entry editor.
+            </p>
+          </div>
+          <div class="card">
+            <h3>.onekey &amp; Windows Hello</h3>
+            <p>
+              Unlock using Master Password alone, Password + <code>.onekey</code> composite 2FA, standalone
+              <code>.onekey</code> keyfile, or optional Windows Hello quick unlock.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Multi-Manager Importer</h3>
+            <p>
+              Import directly from Bitwarden, 1Password, KeePass, Chrome, Edge, Firefox, Safari, LastPass, Dashlane,
+              Proton Pass, or custom CSV/JSON files.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Shortcuts &amp; System Tray</h3>
+            <p>
+              Navigate with mouse Back/Forward buttons, <code>Alt + Left/Right</code>, <code>Ctrl + 1/2/3</code>,
+              <code>Ctrl + K</code> search, <code>Ctrl + N</code>, and <code>Ctrl + L</code> instant lock.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="screenshots">
+        <h2 class="section-title">Interface Showcase</h2>
+        <p class="section-desc">
+          Light and Dark Fluent modes across Vault Management, Password Generation, and Settings.
+        </p>
+        <div class="grid-2">
+          <article class="gallery-card">
+            <img src="./assets/passwords-light.png" alt="OnePass Passwords Workspace in Light Mode" />
+            <div class="gallery-meta">
+              <h3>Passwords Workspace (Light Mode)</h3>
+              <p>Master-detail vault view with smart Tab username suggestions, TOTP setup, and custom folders.</p>
+            </div>
+          </article>
+          <article class="gallery-card">
+            <img src="./assets/passwords-dark.png" alt="OnePass Passwords Workspace in Dark Mode" />
+            <div class="gallery-meta">
+              <h3>Passwords Workspace (Dark Mode)</h3>
+              <p>Neutral charcoal palette with high-contrast controls, collapsible sidebar, and instant entry creation.</p>
+            </div>
+          </article>
+          <article class="gallery-card">
+            <img src="./assets/generator-light.png" alt="OnePass Password Generator" />
+            <div class="gallery-meta">
+              <h3>Password Generator</h3>
+              <p>Configurable 20-128 character lengths, minimum numeric/symbol floors, and persisted rule history.</p>
+            </div>
+          </article>
+          <article class="gallery-card">
+            <img src="./assets/settings-dark.png" alt="OnePass Settings in Dark Mode" />
+            <div class="gallery-meta">
+              <h3>Vault, Security &amp; Appearance Settings</h3>
+              <p>Move vault paths, export pen-drive backups, configure tray/auto-lock rules, and view shortcuts.</p>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="security">
+        <h2 class="section-title">Cryptographic Architecture</h2>
+        <p class="section-desc">
+          Zero cloud telemetry or remote vault storage. All encryption, key derivation, and password strength scoring
+          execute locally on your Windows machine.
+        </p>
+        <table class="specs-table">
+          <tbody>
+            <tr>
+              <th>Key Derivation (KDF)</th>
+              <td>Argon2id (<code>64 MiB</code> memory, <code>3</code> iterations, <code>1</code> lane, 32-byte salt)</td>
+            </tr>
+            <tr>
+              <th>Authenticated Cipher</th>
+              <td>XChaCha20-Poly1305 with a 256-bit random <code>VaultKey</code>, 24-byte nonces, and header AAD</td>
+            </tr>
+            <tr>
+              <th>Memory Protection</th>
+              <td>Sensitive keys and plaintext buffers implement <code>zeroize</code> on drop and vault lock</td>
+            </tr>
+            <tr>
+              <th>Breach Checking</th>
+              <td>Optional k-anonymity SHA-1 prefix lookup (first 5 hex characters only; raw passwords never leave device)</td>
+            </tr>
+            <tr>
+              <th>Distribution Formats</th>
+              <td>Windows Portable Executable (<code>.exe</code>) and NSIS Setup Installer (<code>-setup.exe</code>)</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <footer>
+      <div class="container footer-inner">
+        <span>OnePass · Local-first Desktop Password Manager</span>
+        <span>
+          <a href="https://github.com/nishantkumrmishra/OnePass" target="_blank" rel="noopener">GitHub Repository</a>
+          &middot;
+          <a href="https://github.com/nishantkumrmishra/OnePass/releases" target="_blank" rel="noopener">Releases</a>
+        </span>
+      </div>
+    </footer>
+
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var btn = document.getElementById("themeToggle");
+        var saved = localStorage.getItem("onepass_docs_theme");
+        if (saved === "dark") {
+          root.setAttribute("data-theme", "dark");
+          btn.textContent = "Light Mode";
+        }
+        btn.addEventListener("click", function () {
+          var isDark = root.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            root.removeAttribute("data-theme");
+            localStorage.setItem("onepass_docs_theme", "light");
+            btn.textContent = "Dark Mode";
+          } else {
+            root.setAttribute("data-theme", "dark");
+            localStorage.setItem("onepass_docs_theme", "dark");
+            btn.textContent = "Light Mode";
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
