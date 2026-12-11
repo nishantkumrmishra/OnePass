@@ -1,8 +1,9 @@
-# OnePass
+# OnePass Vault
 
 Local-first, encrypted Windows desktop password manager built with **Tauri 2 (Rust)**, **React 19**, and **TypeScript**, featuring a Windows 11 Fluent UI design system.
 
 - **Project Website (GitHub Pages)**: [nishantkumrmishra.github.io/OnePass](https://nishantkumrmishra.github.io/OnePass/)
+- **Privacy Policy**: [nishantkumrmishra.github.io/OnePass/privacy.html](https://nishantkumrmishra.github.io/OnePass/privacy.html)
 - **Architecture & Progress Log**: [`docs/PROGRESS.md`](./docs/PROGRESS.md)
 - **Visual Captures**: [`docs/assets/`](./docs/assets/)
 
@@ -51,11 +52,17 @@ OnePass follows a layered Windows 11 Fluent visual hierarchy: a soft neutral `--
 
 ```text
 OnePass/
-├── docs/                     # GitHub Pages site, engineering log & UI captures
+├── docs/                     # GitHub Pages site, privacy policy, log & captures
 │   ├── assets/               # App screenshots & icon for README, docs & Pages
 │   ├── index.html            # GitHub Pages landing site
+│   ├── privacy.html          # Public Privacy Policy for Microsoft Store
 │   └── PROGRESS.md           # Roadmap, crypto architecture & milestone log
 ├── public/                   # Frontend static icon asset
+├── scripts/
+│   └── build-msix.ps1        # Microsoft Store MSIX packaging script
+├── store/
+│   ├── Assets/               # Store tiles and scaled logo assets
+│   └── AppxManifest.xml      # Partner Center MSIX manifest
 ├── src/                      # React 19 + TypeScript Fluent frontend
 │   ├── components/           # Home, Passwords, Generate, Lock, Onboarding, Settings
 │   ├── config/               # Navigation & app metadata (appConfig.ts)
@@ -83,8 +90,11 @@ cargo tauri dev
 
 # Build Windows portable binary + NSIS setup installer
 cargo tauri build
+
+# Build unsigned Microsoft Store MSIX package (store/dist/OnePassVault_0.1.0.0_x64.msix)
+powershell -ExecutionPolicy Bypass -File .\scripts\build-msix.ps1
 ```
 
-Release artifacts are written under `src-tauri/target/release/` (standalone portable binary and `bundle/nsis/` Windows installer) and published on the [GitHub Releases](https://github.com/nishantkumrmishra/OnePass/releases) page.
+Release artifacts are written under `src-tauri/target/release/` (standalone portable binary and `bundle/nsis/` Windows installer) and `store/dist/` (MSIX package), and published on the [GitHub Releases](https://github.com/nishantkumrmishra/OnePass/releases) page.
 
 See **[`docs/PROGRESS.md`](./docs/PROGRESS.md)** for complete progress tracking and technical design notes.

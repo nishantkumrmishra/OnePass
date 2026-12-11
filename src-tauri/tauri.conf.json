@@ -33,6 +33,11 @@
   "bundle": {
     "active": true,
     "targets": "nsis",
+    "publisher": "nishantkumrmishra",
+    "category": "Utility",
+    "copyright": "Copyright (c) 2026 nishantkumrmishra",
+    "shortDescription": "Local-first encrypted Windows desktop password manager",
+    "longDescription": "OnePass Vault stores logins, 2FA TOTP authenticator codes, cards, identities, SSH keys, and secure notes locally using Argon2id and XChaCha20-Poly1305 encryption.",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",

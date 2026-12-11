@@ -1,9 +1,13 @@
 [package]
 name = "app-shell"
 version = "0.1.0"
-description = "OnePass Encrypted Desktop Password Manager"
-authors = ["OnePass"]
+description = "OnePass Vault Encrypted Desktop Password Manager"
+authors = ["nishantkumrmishra"]
 edition = "2021"
+
+[[bin]]
+name = "OnePass"
+path = "src/main.rs"
 
 [lib]
 name = "app_shell_lib"

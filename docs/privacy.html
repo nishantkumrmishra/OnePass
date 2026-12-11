@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — OnePass Vault</title>
+    <meta
+      name="description"
+      content="Privacy Policy for OnePass Vault, a local-first encrypted desktop password manager for Windows."
+    />
+    <link rel="icon" type="image/png" href="./assets/icon.png" />
+    <style>
+      :root {
+        --bg: #f5f6f8;
+        --surface: #ffffff;
+        --surface-alt: #f9fafb;
+        --border: #e4e7ec;
+        --text: #111827;
+        --text-muted: #4b5563;
+        --text-subtle: #6b7280;
+        --accent: #175ddc;
+        --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+      }
+
+      [data-theme="dark"] {
+        --bg: #141518;
+        --surface: #1d1f24;
+        --surface-alt: #252830;
+        --border: #2e323b;
+        --text: #f3f4f6;
+        --text-muted: #b3b9c5;
+        --text-subtle: #8b93a1;
+        --accent: #3b82f6;
+        --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      .topbar {
+        backdrop-filter: blur(14px);
+        background: color-mix(in srgb, var(--surface) 86%, transparent);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .container {
+        width: 100%;
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+
+      .topbar-inner {
+        height: 62px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text);
+        font-weight: 650;
+        font-size: 16px;
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand img {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+      }
+
+      .theme-btn {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      main {
+        padding: 40px 0 64px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 32px;
+        box-shadow: var(--shadow-sm);
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: 30px;
+        letter-spacing: -0.02em;
+      }
+
+      .updated {
+        margin: 0 0 28px;
+        color: var(--text-subtle);
+        font-size: 14px;
+      }
+
+      h2 {
+        margin: 26px 0 8px;
+        font-size: 18px;
+        letter-spacing: -0.01em;
+      }
+
+      p,
+      li {
+        color: var(--text-muted);
+        font-size: 15px;
+      }
+
+      ul {
+        margin: 8px 0 12px;
+        padding-left: 20px;
+      }
+
+      code {
+        font-family: Consolas, "Cascadia Code", monospace;
+        font-size: 0.9em;
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: var(--surface-alt);
+        border: 1px solid var(--border);
+        color: var(--text);
+      }
+
+      footer {
+        padding: 24px 0 40px;
+        border-top: 1px solid var(--border);
+        color: var(--text-subtle);
+        font-size: 13.5px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="./index.html">
+          <img src="./assets/icon.png" alt="OnePass Vault icon" />
+          <span>OnePass Vault</span>
+        </a>
+        <div style="display: flex; align-items: center; gap: 16px; font-size: 14px;">
+          <a href="./index.html">Home</a>
+          <a href="https://github.com/nishantkumrmishra/OnePass" target="_blank" rel="noopener">GitHub</a>
+          <button id="themeToggle" class="theme-btn" type="button">Dark Mode</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <article class="card">
+        <h1>Privacy Policy</h1>
+        <p class="updated">Effective Date: December 11, 2026 · Publisher: nishantkumrmishra</p>
+
+        <p>
+          OnePass Vault is a local-first desktop password manager for Windows. Your passwords, authentication keys,
+          and vault metadata belong strictly to you and are stored locally on your device.
+        </p>
+
+        <h2>1. Data We Collect</h2>
+        <p>
+          OnePass Vault does <strong>not</strong> collect, transmit, sell, or store personal data, analytics, telemetry,
+          crash reports, advertising identifiers, or vault contents on any developer-operated server.
+        </p>
+
+        <h2>2. Local Vault Storage and Encryption</h2>
+        <ul>
+          <li>
+            All vault entries, authenticator secrets, folders, and generator preferences are encrypted locally inside
+            <code>.onepass</code> files using Argon2id key derivation and XChaCha20-Poly1305 authenticated encryption.
+          </li>
+          <li>
+            Application appearance preferences are saved locally on your device in <code>settings.json</code>.
+          </li>
+          <li>
+            Optional Windows Hello quick unlock uses local Windows security APIs on your machine; biometric data never
+            leaves Windows or enters the application.
+          </li>
+        </ul>
+
+        <h2>3. Optional Breach Check (k-Anonymity Lookup)</h2>
+        <p>
+          When the user triggers or enables breach checking, OnePass Vault computes the SHA-1 hash of a password locally
+          in memory and sends only the <strong>first 5 hexadecimal characters</strong> of that hash to the Have I Been
+          Pwned Pwned Passwords API (<code>https://api.pwnedpasswords.com/range/</code>). Plaintext passwords,
+          usernames, websites, and full hashes are never transmitted. This feature can be disabled at any time in
+          <code>Settings -&gt; Security</code>.
+        </p>
+
+        <h2>4. Imports, Exports, and Clipboard</h2>
+        <ul>
+          <li>
+            Password imports and backups occur entirely locally between your chosen files and your encrypted
+            <code>.onepass</code> vault.
+          </li>
+          <li>
+            When copying credentials to the Windows clipboard, optional auto-clear clears the clipboard locally after
+            your configured timeout.
+          </li>
+        </ul>
+
+        <h2>5. Contact</h2>
+        <p>
+          For privacy questions or support requests, contact
+          <a href="mailto:nishantkumrmishra@gmail.com">nishantkumrmishra@gmail.com</a> or open an issue at
+          <a href="https://github.com/nishantkumrmishra/OnePass/issues" target="_blank" rel="noopener">
+            github.com/nishantkumrmishra/OnePass/issues
+          </a>.
+        </p>
+      </article>
+    </main>
+
+    <footer class="container">
+      OnePass Vault · <a href="./index.html">Back to Overview</a>
+    </footer>
+
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var btn = document.getElementById("themeToggle");
+        var saved = localStorage.getItem("onepass_docs_theme");
+        if (saved === "dark") {
+          root.setAttribute("data-theme", "dark");
+          btn.textContent = "Light Mode";
+        }
+        btn.addEventListener("click", function () {
+          var isDark = root.getAttribute("data-theme") === "dark";
+          if (isDark) {
+            root.removeAttribute("data-theme");
+            localStorage.setItem("onepass_docs_theme", "light");
+            btn.textContent = "Dark Mode";
+          } else {
+            root.setAttribute("data-theme", "dark");
+            localStorage.setItem("onepass_docs_theme", "dark");
+            btn.textContent = "Light Mode";
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
