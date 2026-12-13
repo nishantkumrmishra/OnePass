@@ -941,8 +941,28 @@ html.dark .shell-pill-secondary:hover:not(:disabled) {
 }
 
 /* Settings View */
+.shell-main:has(.settings-view) {
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.settings-view {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .settings-view-header {
   align-items: flex-start;
+  flex-shrink: 0;
+}
+
+.settings-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -22px;
+  padding: 2px 22px 18px;
 }
 
 .settings-segmented {
@@ -5400,4 +5420,67 @@ html.dark .kv-reg-bar {
   margin: 0;
   font-size: 12.5px;
   color: var(--on-surface-variant);
+}
+
+.kv-pill-success {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: rgba(16, 124, 16, 0.12);
+  color: #0e6f0e;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+html[data-theme="dark"] .kv-pill-success,
+html.dark .kv-pill-success {
+  background: rgba(108, 203, 95, 0.16);
+  color: #6ccb5f;
+}
+
+.kv-bridge-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kv-bridge-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kv-bridge-dismiss {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--t-fast), color var(--t-fast);
+}
+
+.kv-bridge-dismiss:hover {
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.settings-section-divider {
+  height: 1px;
+  background: var(--outline-variant);
+  margin: 6px 0;
+}
+
+.kv-text-warn {
+  color: var(--error);
 }

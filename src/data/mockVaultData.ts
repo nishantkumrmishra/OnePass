@@ -220,7 +220,7 @@ export const DEFAULT_VAULT_PREFS: VaultUiPrefs = {
   timeoutAction: "lock",
   clearClipboard: "30s",
   unlockBiometrics: true,
-  unlockPin: true,
+  unlockPin: false,
   requireMasterOnRestart: false,
   fingerprintPhrase: "amber-prism-delta-north-vault",
   autofillSuggestions: true,
@@ -249,4 +249,5 @@ export const DEFAULT_VAULT_PREFS: VaultUiPrefs = {
     minNumbers: 4,
     minSpecial: 4,
   },
+  showExtensionPrompt: true,
 };

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { APP_CONFIG } from "../config/appConfig";
-import { vaultClient } from "../services/vaultClient";
+import { isTauriRuntime, vaultClient } from "../services/vaultClient";
 import type {
   AppSettings,
+  BrowserBridgeStatus,
   CornerStyle,
   ImportConflictMode,
   KeyfileMode,
@@ -111,6 +112,66 @@ export default function SettingsView({
   );
   const [secSaving, setSecSaving] = useState(false);
   const [secError, setSecError] = useState("");
+
+  // Quick PIN Modal state
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinConfirm, setPinConfirm] = useState("");
+  const [pinSaving, setPinSaving] = useState(false);
+  const [pinError, setPinError] = useState("");
+  const [bridgeStatus, setBridgeStatus] = useState<BrowserBridgeStatus | null>(
+    null,
+  );
+  const [customExtensionId, setCustomExtensionId] = useState("");
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+
+  const refreshBridgeStatus = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const next = await vaultClient.getBrowserBridgeStatus();
+      setBridgeStatus(next);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  useEffect(() => {
+    void refreshBridgeStatus();
+  }, []);
+
+  const handleInstallBridge = async () => {
+    if (!isTauriRuntime()) {
+      onShowToast("Browser bridge is available in OnePass Desktop");
+      return;
+    }
+    setBridgeBusy(true);
+    try {
+      const next = await vaultClient.installBrowserBridge(
+        customExtensionId.trim() || null,
+      );
+      setBridgeStatus(next);
+      setCustomExtensionId("");
+      onShowToast("Browser bridge registered for Chrome, Edge & Firefox");
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBridgeBusy(false);
+    }
+  };
+
+  const handleUninstallBridge = async () => {
+    if (!isTauriRuntime()) return;
+    setBridgeBusy(true);
+    try {
+      const next = await vaultClient.uninstallBrowserBridge();
+      setBridgeStatus(next);
+      onShowToast("Browser extension bridge removed");
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBridgeBusy(false);
+    }
+  };
 
   const handleMoveVaultFolder = async () => {
     try {
@@ -279,7 +340,7 @@ export default function SettingsView({
   };
 
   return (
-    <section className="shell-view">
+    <section className="shell-view settings-view">
       <header className="view-header settings-view-header">
         <div>
           <h2 className="view-title">Settings</h2>
@@ -309,7 +370,8 @@ export default function SettingsView({
         </div>
       </header>
 
-      <div className="fluent-card settings-list-card" role="tabpanel">
+      <div className="settings-scroll-body">
+        <div className="fluent-card settings-list-card" role="tabpanel">
         {/* VAULT TAB */}
         {activeTab === "vault" && (
           <>
@@ -571,6 +633,62 @@ export default function SettingsView({
 
             <div className="settings-row">
               <div className="settings-row-copy">
+                <span className="settings-row-title">
+                  Session PIN Lock (Two-Layer Encryption)
+                </span>
+                <small className="settings-row-desc">
+                  Status:{" "}
+                  <strong>
+                    {(vaultStatus?.hasPinConfigured ?? vaultPrefs.unlockPin)
+                      ? "Enabled"
+                      : "Off"}
+                  </strong>
+                  {" · "}
+                  Optional: Master Password opens on startup; PIN seals idle RAM (5 tries max).
+                </small>
+              </div>
+              <div className="settings-row-control" style={{ display: "flex", gap: 8 }}>
+                {(vaultStatus?.hasPinConfigured ?? vaultPrefs.unlockPin) && (
+                  <button
+                    type="button"
+                    className="shell-pill-secondary kv-rect-btn"
+                    onClick={async () => {
+                      try {
+                        const next = await vaultClient.clearPin();
+                        onUpdatedStatus(next);
+                        onUpdateVaultPrefs({
+                          ...vaultPrefs,
+                          unlockPin: false,
+                          pinSeal: null,
+                        });
+                        onShowToast("Session PIN removed");
+                      } catch (err) {
+                        onShowToast(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="shell-pill-secondary kv-rect-btn"
+                  onClick={() => {
+                    setPinInput("");
+                    setPinConfirm("");
+                    setPinError("");
+                    setPinModalOpen(true);
+                  }}
+                >
+                  {(vaultStatus?.hasPinConfigured ?? vaultPrefs.unlockPin)
+                    ? "Change PIN"
+                    : "Set PIN"}
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <div className="settings-row-copy">
                 <label
                   htmlFor="kv-settings-autolock"
                   className="settings-row-title"
@@ -587,7 +705,9 @@ export default function SettingsView({
                   ariaLabel="Session Timeout"
                   value={vaultPrefs.autoLockTimeout}
                   options={[
+                    { value: "1m", label: "After 1 minute" },
                     { value: "5m", label: "After 5 minutes" },
+                    { value: "10m", label: "After 10 minutes" },
                     { value: "15m", label: "After 15 minutes" },
                     { value: "minimize", label: "On window close to tray" },
                     { value: "never", label: "Never" },
@@ -881,6 +1001,114 @@ export default function SettingsView({
                 </button>
               </div>
             </div>
+
+            <div className="settings-section-divider" />
+
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <span className="settings-row-title">
+                  Browser Extension Bridge (Chrome, Edge &amp; Firefox)
+                </span>
+                <small className="settings-row-desc">
+                  {bridgeStatus?.installed
+                    ? `Paired via com.onepass.vault (${[
+                        bridgeStatus.chromeRegistered && "Chrome",
+                        bridgeStatus.edgeRegistered && "Edge",
+                        bridgeStatus.firefoxRegistered && "Firefox",
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}). Unlocking either app syncs both.`
+                    : "Register the local Native Messaging Host (HKCU) so the OnePass browser extension connects directly to this desktop vault."}
+                </small>
+                {bridgeStatus && !bridgeStatus.nmhBinaryFound && (
+                  <small className="settings-row-desc kv-text-warn">
+                    Native host executable missing:{" "}
+                    <span className="mono-sm">{bridgeStatus.nmhBinaryPath}</span>
+                  </small>
+                )}
+              </div>
+              <div className="settings-row-control kv-foot-actions">
+                <button
+                  type="button"
+                  className="kv-head-btn kv-head-btn-primary"
+                  disabled={bridgeBusy}
+                  onClick={() => void handleInstallBridge()}
+                >
+                  {bridgeBusy
+                    ? "Working..."
+                    : bridgeStatus?.installed
+                      ? "Repair / Update Bridge"
+                      : "Enable Bridge"}
+                </button>
+                {bridgeStatus?.installed && (
+                  <button
+                    type="button"
+                    className="shell-pill-secondary kv-rect-btn"
+                    disabled={bridgeBusy}
+                    onClick={() => void handleUninstallBridge()}
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <label
+                  htmlFor="kv-custom-ext-id"
+                  className="settings-row-title"
+                >
+                  Additional Chrome / Edge Extension ID (optional)
+                </label>
+                <small className="settings-row-desc">
+                  Default unpacked ID is already trusted. Add a custom or store
+                  32-character extension ID if loaded from another folder.
+                </small>
+              </div>
+              <div className="kv-blocked-add">
+                <input
+                  id="kv-custom-ext-id"
+                  type="text"
+                  placeholder="32-character extension ID"
+                  className="kv-input"
+                  value={customExtensionId}
+                  onChange={(e) => setCustomExtensionId(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="shell-pill-secondary kv-rect-btn"
+                  disabled={bridgeBusy || !customExtensionId.trim()}
+                  onClick={() => void handleInstallBridge()}
+                >
+                  Add ID
+                </button>
+              </div>
+            </div>
+
+            <label className="settings-row settings-row-clickable">
+              <div className="settings-row-copy">
+                <span className="settings-row-title">
+                  Show Browser Extension card on Security Overview
+                </span>
+                <small className="settings-row-desc">
+                  Display pairing and sync status quietly on the Home overview.
+                </small>
+              </div>
+              <div className="settings-row-control">
+                <input
+                  type="checkbox"
+                  className="fluent-switch"
+                  checked={vaultPrefs.showExtensionPrompt !== false}
+                  onChange={(e) =>
+                    onUpdateVaultPrefs({
+                      ...vaultPrefs,
+                      showExtensionPrompt: e.target.checked,
+                    })
+                  }
+                />
+              </div>
+            </label>
           </>
         )}
 
@@ -1174,6 +1402,7 @@ export default function SettingsView({
             </div>
           </>
         )}
+        </div>
       </div>
 
       {/* Import Passwords Modal */}
@@ -1343,6 +1572,105 @@ export default function SettingsView({
                 type="button"
                 className="kv-head-btn kv-head-btn-secondary"
                 onClick={() => setSecModalOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pinModalOpen && (
+        <div className="kv-modal-backdrop" onClick={() => setPinModalOpen(false)}>
+          <div className="kv-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="kv-modal-head">
+              <h3>
+                {(vaultStatus?.hasPinConfigured ?? vaultPrefs.unlockPin)
+                  ? "Change Session PIN"
+                  : "Set Session PIN"}
+              </h3>
+              <button
+                type="button"
+                className="kv-icon-square-btn"
+                onClick={() => setPinModalOpen(false)}
+              >
+                <CloseIcon className="win-icon-sm" />
+              </button>
+            </div>
+
+            <p className="card-desc">
+              Optional idle-lock PIN. Your Master Password still unlocks on startup; when locked in the tray or after timeout, RAM passwords are re-encrypted with this PIN (wiped after 5 wrong tries).
+            </p>
+
+            <div className="kv-input-group">
+              <label className="kv-field-label">Quick PIN (4-12 digits)</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={12}
+                className="kv-input kv-input-mono"
+                placeholder="Enter PIN (e.g. 6 digits)"
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value);
+                  setPinError("");
+                }}
+              />
+            </div>
+
+            <div className="kv-input-group">
+              <label className="kv-field-label">Confirm PIN</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={12}
+                className="kv-input kv-input-mono"
+                placeholder="Confirm PIN"
+                value={pinConfirm}
+                onChange={(e) => {
+                  setPinConfirm(e.target.value);
+                  setPinError("");
+                }}
+              />
+            </div>
+
+            {pinError && <div className="kv-inline-alert is-error">{pinError}</div>}
+
+            <div className="kv-modal-actions">
+              <button
+                type="button"
+                disabled={pinSaving}
+                className="kv-head-btn kv-head-btn-primary"
+                onClick={async () => {
+                  if (pinInput.trim().length < 4) {
+                    setPinError("PIN must be at least 4 characters.");
+                    return;
+                  }
+                  if (pinInput !== pinConfirm) {
+                    setPinError("PIN entries do not match.");
+                    return;
+                  }
+                  setPinSaving(true);
+                  setPinError("");
+                  try {
+                    const next = await vaultClient.setPin(pinInput.trim());
+                    onUpdatedStatus(next);
+                    onUpdateVaultPrefs({ ...vaultPrefs, unlockPin: true });
+                    setPinModalOpen(false);
+                    onShowToast("Quick PIN enabled");
+                  } catch (err) {
+                    setPinError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setPinSaving(false);
+                  }
+                }}
+              >
+                {pinSaving ? "Saving PIN..." : "Save Quick PIN"}
+              </button>
+              <button
+                type="button"
+                className="kv-head-btn kv-head-btn-secondary"
+                onClick={() => setPinModalOpen(false)}
               >
                 Cancel
               </button>

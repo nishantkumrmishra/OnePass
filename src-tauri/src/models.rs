@@ -24,6 +24,7 @@ pub struct PasswordHistoryItem {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultEntry {
+    #[serde(default)]
     pub id: String,
     #[serde(default = "default_entry_type")]
     pub entry_type: String,
@@ -71,6 +72,8 @@ pub struct VaultEntry {
     pub totp_secret: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passkey_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_network: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,6 +126,15 @@ fn default_strength() -> String {
 
 fn default_status() -> String {
     "Clean".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinSealConfig {
+    pub pub_key_b64: String,
+    pub enc_priv_b64: String,
+    pub enc_priv_nonce_b64: String,
+    pub pin_salt_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,6 +198,10 @@ pub struct VaultUiPrefs {
     pub last_breach_scan_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator_config: Option<GeneratorConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_seal: Option<PinSealConfig>,
+    #[serde(default = "default_true")]
+    pub show_extension_prompt: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +283,8 @@ impl Default for VaultUiPrefs {
             last_backup_at: None,
             last_breach_scan_at: None,
             generator_config: None,
+            pin_seal: None,
+            show_extension_prompt: true,
         }
     }
 }
@@ -297,6 +315,9 @@ pub struct VaultStatusInfo {
     pub detected_keyfiles: Vec<String>,
     pub detected_vaults: Vec<String>,
     pub has_quick_unlock: bool,
+    pub has_pin_unlock: bool,
+    #[serde(default)]
+    pub has_pin_configured: bool,
     pub hello_available: bool,
     pub entry_count: Option<usize>,
     pub updated_at: Option<String>,

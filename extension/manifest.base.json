@@ -1,0 +1,64 @@
+{
+  "manifest_version": 3,
+  "name": "OnePass Vault",
+  "short_name": "OnePass",
+  "version": "0.1.0",
+  "description": "Local-first encrypted password manager extension for OnePass Vault — autofill logins, 2FA TOTP codes, and CSPRNG passwords.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "OnePass Vault",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "tabs",
+    "activeTab",
+    "nativeMessaging",
+    "clipboardWrite",
+    "alarms",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://api.pwnedpasswords.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["fido2-content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["fido2-page.js"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "Open OnePass Vault popup"
+    }
+  }
+}

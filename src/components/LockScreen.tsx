@@ -25,6 +25,10 @@ export default function LockScreen({
   onShowToast,
 }: LockScreenProps) {
   const [password, setPassword] = useState<string>("");
+  const [pin, setPin] = useState<string>("");
+  const [unlockMode, setUnlockMode] = useState<"pin" | "password">(() =>
+    status.hasPinUnlock ? "pin" : "password",
+  );
   const [showPw, setShowPw] = useState<boolean>(false);
   const [capsLockOn, setCapsLockOn] = useState<boolean>(false);
   const [keyfilePath, setKeyfilePath] = useState<string>(
@@ -41,7 +45,9 @@ export default function LockScreen({
   useEffect(() => {
     setUserClearedKeyfile(false);
     setKeyfilePath(status.suggestedKeyfilePath ?? "");
-  }, [status.vaultPath]);
+    setPin("");
+    setUnlockMode(status.hasPinUnlock ? "pin" : "password");
+  }, [status.vaultPath, status.hasPinUnlock]);
 
   useEffect(() => {
     if (!userClearedKeyfile && !keyfilePath && status.suggestedKeyfilePath) {
@@ -64,6 +70,25 @@ export default function LockScreen({
 
   const handleUnlock = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (unlockMode === "pin" && status.hasPinUnlock) {
+      if (pin.trim().length < 4) {
+        setErrorMsg("Enter your Quick PIN (4-12 characters).");
+        return;
+      }
+      setUnlocking(true);
+      setErrorMsg("");
+      try {
+        const bundle = await vaultClient.unlockWithPin(pin);
+        setPin("");
+        onUnlocked(bundle);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setUnlocking(false);
+      }
+      return;
+    }
+
     if (status.keyfileMode !== "standalone" && !password) {
       setErrorMsg("Enter your master password.");
       return;
@@ -179,118 +204,184 @@ export default function LockScreen({
           </div>
         )}
 
-        <div className="kv-lock-fields">
-          <div className="kv-input-group">
-            <div className="kv-field-row-between">
-              <label htmlFor="lock-master-pw" className="kv-field-label">
-                Master Password
-              </label>
-              {capsLockOn && (
-                <span className="kv-field-error">Caps Lock is on</span>
-              )}
-            </div>
-            <div className="kv-input-wrap kv-input-wrap-lg">
-              <input
-                id="lock-master-pw"
-                type={showPw ? "text" : "password"}
-                autoFocus
-                placeholder={
-                  status.keyfileMode === "standalone"
-                    ? "Password (or unlock with .onekey)"
-                    : "Enter master password"
-                }
-                className="kv-input-bare kv-input-mono"
-                value={password}
-                onKeyUp={(e) => setCapsLockOn(e.getModifierState("CapsLock"))}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (errorMsg) setErrorMsg("");
-                }}
-              />
-              <button
-                type="button"
-                className="kv-input-inside-btn"
-                aria-label={showPw ? "Hide password" : "Show password"}
-                onClick={() => setShowPw((s) => !s)}
-              >
-                <EyeIcon off={showPw} />
-              </button>
-            </div>
+        {status.hasPinUnlock && (
+          <div className="kv-gen-mode-bar" role="tablist" aria-label="Unlock method">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={unlockMode === "pin"}
+              className={`kv-gen-mode-btn ${unlockMode === "pin" ? "is-active" : ""}`}
+              onClick={() => {
+                setUnlockMode("pin");
+                setErrorMsg("");
+              }}
+            >
+              Quick PIN
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={unlockMode === "password"}
+              className={`kv-gen-mode-btn ${unlockMode === "password" ? "is-active" : ""}`}
+              onClick={() => {
+                setUnlockMode("password");
+                setErrorMsg("");
+              }}
+            >
+              Master Password
+            </button>
           </div>
+        )}
 
-          {supportsKeyfile && (
+        <div className="kv-lock-fields">
+          {unlockMode === "pin" && status.hasPinUnlock ? (
             <div className="kv-input-group">
               <div className="kv-field-row-between">
-                <span className="kv-field-label">Keyfile (.onekey)</span>
+                <label htmlFor="lock-pin-input" className="kv-field-label">
+                  Session PIN (RAM Sealed)
+                </label>
+                <span className="kv-field-label">Max 5 attempts</span>
+              </div>
+              <div className="kv-input-wrap kv-input-wrap-lg">
+                <input
+                  id="lock-pin-input"
+                  type={showPw ? "text" : "password"}
+                  inputMode="numeric"
+                  maxLength={12}
+                  autoFocus
+                  placeholder="Enter Quick PIN"
+                  className="kv-input-bare kv-input-mono"
+                  value={pin}
+                  onChange={(e) => {
+                    setPin(e.target.value);
+                    if (errorMsg) setErrorMsg("");
+                  }}
+                />
                 <button
                   type="button"
-                  className="kv-link-btn is-accent"
-                  onClick={() => void handleBrowseKeyfile()}
+                  className="kv-input-inside-btn"
+                  aria-label={showPw ? "Hide PIN" : "Show PIN"}
+                  onClick={() => setShowPw((s) => !s)}
                 >
-                  Browse
+                  <EyeIcon off={showPw} />
                 </button>
               </div>
-
-              {keyfilePath ? (
-                <div className="kv-keyfile-pill is-framed" title={keyfilePath}>
-                  <div className="kv-keyfile-pill-main">
-                    <span className="kv-dot-blue" aria-hidden="true" />
-                    <span className="kv-keyfile-name">{keyfileNameOnly}</span>
-                    <span className="kv-keyfile-tag">
-                      {isSavedKeyfile ? "Saved" : "Selected"}
-                    </span>
-                  </div>
+            </div>
+          ) : (
+            <>
+              <div className="kv-input-group">
+                <div className="kv-field-row-between">
+                  <label htmlFor="lock-master-pw" className="kv-field-label">
+                    Master Password
+                  </label>
+                  {capsLockOn && (
+                    <span className="kv-field-error">Caps Lock is on</span>
+                  )}
+                </div>
+                <div className="kv-input-wrap kv-input-wrap-lg">
+                  <input
+                    id="lock-master-pw"
+                    type={showPw ? "text" : "password"}
+                    autoFocus
+                    placeholder={
+                      status.keyfileMode === "standalone"
+                        ? "Password (or unlock with .onekey)"
+                        : "Enter master password"
+                    }
+                    className="kv-input-bare kv-input-mono"
+                    value={password}
+                    onKeyUp={(e) => setCapsLockOn(e.getModifierState("CapsLock"))}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                  />
                   <button
                     type="button"
-                    aria-label="Clear keyfile"
-                    className="kv-keyfile-clear"
-                    onClick={() => {
-                      setUserClearedKeyfile(true);
-                      setKeyfilePath("");
-                    }}
+                    className="kv-input-inside-btn"
+                    aria-label={showPw ? "Hide password" : "Show password"}
+                    onClick={() => setShowPw((s) => !s)}
                   >
-                    <CloseIcon className="win-icon-sm" />
+                    <EyeIcon off={showPw} />
                   </button>
                 </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="kv-keyfile-pill is-empty"
-                    onClick={() => void handleBrowseKeyfile()}
-                  >
-                    <span className="kv-keyfile-placeholder">
-                      {needsKeyfile
-                        ? "Select your .onekey file (required)"
-                        : "Optional — click to select .onekey file"}
-                    </span>
-                  </button>
+              </div>
 
-                  {status.detectedKeyfiles.length > 0 && (
-                    <div className="kv-suggest-chips">
-                      {status.detectedKeyfiles.map((kf) => {
-                        const label = kf.split(/[\\/]/).pop() || kf;
-                        return (
-                          <button
-                            key={kf}
-                            type="button"
-                            title={kf}
-                            className="kv-suggest-chip"
-                            onClick={() => {
-                              setUserClearedKeyfile(false);
-                              setKeyfilePath(kf);
-                              if (errorMsg) setErrorMsg("");
-                            }}
-                          >
-                            <span>Use {label}</span>
-                          </button>
-                        );
-                      })}
+              {supportsKeyfile && (
+                <div className="kv-input-group">
+                  <div className="kv-field-row-between">
+                    <span className="kv-field-label">Keyfile (.onekey)</span>
+                    <button
+                      type="button"
+                      className="kv-link-btn is-accent"
+                      onClick={() => void handleBrowseKeyfile()}
+                    >
+                      Browse
+                    </button>
+                  </div>
+
+                  {keyfilePath ? (
+                    <div className="kv-keyfile-pill is-framed" title={keyfilePath}>
+                      <div className="kv-keyfile-pill-main">
+                        <span className="kv-dot-blue" aria-hidden="true" />
+                        <span className="kv-keyfile-name">{keyfileNameOnly}</span>
+                        <span className="kv-keyfile-tag">
+                          {isSavedKeyfile ? "Saved" : "Selected"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Clear keyfile"
+                        className="kv-keyfile-clear"
+                        onClick={() => {
+                          setUserClearedKeyfile(true);
+                          setKeyfilePath("");
+                        }}
+                      >
+                        <CloseIcon className="win-icon-sm" />
+                      </button>
                     </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="kv-keyfile-pill is-empty"
+                        onClick={() => void handleBrowseKeyfile()}
+                      >
+                        <span className="kv-keyfile-placeholder">
+                          {needsKeyfile
+                            ? "Select your .onekey file (required)"
+                            : "Optional — click to select .onekey file"}
+                        </span>
+                      </button>
+
+                      {status.detectedKeyfiles.length > 0 && (
+                        <div className="kv-suggest-chips">
+                          {status.detectedKeyfiles.map((kf) => {
+                            const label = kf.split(/[\\/]/).pop() || kf;
+                            return (
+                              <button
+                                key={kf}
+                                type="button"
+                                title={kf}
+                                className="kv-suggest-chip"
+                                onClick={() => {
+                                  setUserClearedKeyfile(false);
+                                  setKeyfilePath(kf);
+                                  if (errorMsg) setErrorMsg("");
+                                }}
+                              >
+                                <span>Use {label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
                   )}
-                </>
+                </div>
               )}
-            </div>
+            </>
           )}
         </div>
 

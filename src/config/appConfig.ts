@@ -30,6 +30,13 @@ export const NAV_ITEMS: NavItemMeta[] = [
       "passwords vault logins totp cards notes keys addresses entries",
   },
   {
+    id: "security",
+    label: "Security",
+    subtitle: "",
+    icon: "security",
+    keywords: "security audit health",
+  },
+  {
     id: "generate",
     label: "Generate",
     subtitle:

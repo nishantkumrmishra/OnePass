@@ -13,9 +13,9 @@ import {
   scanVaultEntriesForBreaches,
 } from "../utils/passwordSecurity";
 import SiteFavicon from "./SiteFavicon";
+import BrowserBridgeCard from "./BrowserBridgeCard";
 import {
   FolderIcon,
-  ForwardIcon,
   GenerateIcon,
   KeyIcon,
   PlusIcon,
@@ -51,7 +51,6 @@ export default function HomeView({
 }: HomeViewProps) {
   const [backingUp, setBackingUp] = useState(false);
   const [scanningBreaches, setScanningBreaches] = useState(false);
-  const [breachError, setBreachError] = useState("");
 
   const audit = useMemo(() => {
     const pwEntries = entries.filter(isCredentialEntry);
@@ -195,7 +194,6 @@ export default function HomeView({
       return;
     }
     setScanningBreaches(true);
-    setBreachError("");
     try {
       const result = await scanVaultEntriesForBreaches(entries);
       onUpdateEntriesAndPrefs(result.updatedEntries, {
@@ -211,23 +209,12 @@ export default function HomeView({
           `Checked ${result.checkedCount} password${result.checkedCount === 1 ? "" : "s"} — no breaches found`,
         );
       }
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : "Unable to check breaches (offline)";
-      setBreachError(msg);
+    } catch {
       onShowToast("Offline or unable to reach breach service");
     } finally {
       setScanningBreaches(false);
     }
   };
-
-  // Semi-open 240deg Vault Health Gauge geometry
-  const radius = 32;
-  const circumference = 2 * Math.PI * radius;
-  const arcSpan = circumference * 0.72;
-  const healthArc = (Math.min(100, audit.healthPct) / 100) * arcSpan;
 
   const priorityCards: {
     key: string;
@@ -435,173 +422,7 @@ export default function HomeView({
         </div>
       ) : (
         <>
-          {/* Vault Health Summary & Risks Identified */}
-          {vaultPrefs.showAtRiskNotifications && (
-            <div className="kv-health-hero-grid">
-              <article className="fluent-card kv-health-gauge-card">
-                <div className="kv-gauge-wrap">
-                  <svg width="82" height="82" viewBox="0 0 82 82">
-                    <circle
-                      cx="41"
-                      cy="41"
-                      r={radius}
-                      fill="none"
-                      className="kv-gauge-track"
-                      strokeWidth="6.5"
-                      strokeLinecap="round"
-                      strokeDasharray={`${arcSpan} ${circumference}`}
-                      transform="rotate(140 41 41)"
-                    />
-                    <circle
-                      cx="41"
-                      cy="41"
-                      r={radius}
-                      fill="none"
-                      className={
-                        audit.atRiskCount > 0
-                          ? "kv-gauge-fill is-risk"
-                          : "kv-gauge-fill is-safe"
-                      }
-                      strokeWidth="6.5"
-                      strokeLinecap="round"
-                      strokeDasharray={`${Math.max(10, healthArc)} ${circumference}`}
-                      transform="rotate(140 41 41)"
-                    />
-                  </svg>
-                  <div className="kv-gauge-center">
-                    <span
-                      className={`kv-gauge-pct ${audit.atRiskCount > 0 ? "is-risk" : "is-safe"}`}
-                    >
-                      {audit.healthPct}%
-                    </span>
-                    <span className="kv-gauge-sub">
-                      {audit.atRiskCount > 0 ? "health" : "healthy"}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="kv-health-copy">
-                  <h3 className="card-title">
-                    {audit.atRiskCount === 0
-                      ? "Your vault looks healthy"
-                      : audit.healthPct < 75
-                        ? "Your vault risk needs attention"
-                        : "Low vault risk detected"}
-                  </h3>
-                  <p className="card-desc">
-                    {`${audit.atRiskCount} of ${audit.totalPw} ${audit.totalPw === 1 ? "login needs" : "logins need"} fixing or password rotation.`}
-                  </p>
-                  {breachError ? (
-                    <p className="kv-breach-note is-warn">{breachError}</p>
-                  ) : (
-                    <p className="kv-breach-note">
-                      {audit.uncheckedCount > 0 && !vaultPrefs.lastBreachScanAt
-                        ? "Anonymous breach scan not run yet"
-                        : vaultPrefs.lastBreachScanAt
-                          ? `Breach scan: ${vaultPrefs.lastBreachScanAt}${audit.uncheckedCount > 0 ? ` (${audit.uncheckedCount} new)` : ""}`
-                          : "Anonymous k-anonymity check ready"}
-                    </p>
-                  )}
-                </div>
-              </article>
-
-              <div className="fluent-card kv-risks-list-card">
-                <button
-                  type="button"
-                  className="kv-risk-item"
-                  onClick={() =>
-                    audit.leakedList[0]
-                      ? onSelectEntry(audit.leakedList[0].id)
-                      : void handleScanBreaches()
-                  }
-                >
-                  <span
-                    className={`kv-risk-badge ${
-                      audit.leakedList.length > 0 ? "is-error" : "is-ok"
-                    }`}
-                  >
-                    {audit.leakedList.length}
-                  </span>
-                  <div className="kv-risk-copy">
-                    <span className="kv-risk-title">
-                      {audit.leakedList.length > 0
-                        ? `${audit.leakedList.length} exposed password${audit.leakedList.length > 1 ? "s" : ""}`
-                        : audit.uncheckedCount > 0 &&
-                            !vaultPrefs.lastBreachScanAt
-                          ? "Not scanned for breaches"
-                          : "No exposed passwords"}
-                    </span>
-                    <span className="kv-risk-desc">
-                      {audit.uncheckedCount > 0 && !vaultPrefs.lastBreachScanAt
-                        ? "Click to run anonymous HIBP k-anonymity check"
-                        : "Checked via SHA-1 prefix (never sends passwords)"}
-                    </span>
-                  </div>
-                  <ForwardIcon className="win-icon-sm kv-risk-arrow" />
-                </button>
-
-                <button
-                  type="button"
-                  className="kv-risk-item"
-                  onClick={() =>
-                    audit.weakList[0]
-                      ? onSelectEntry(audit.weakList[0].id)
-                      : onNavigate("passwords")
-                  }
-                >
-                  <span
-                    className={`kv-risk-badge ${
-                      audit.weakList.length > 0 ? "is-warn" : "is-ok"
-                    }`}
-                  >
-                    {audit.weakList.length}
-                  </span>
-                  <div className="kv-risk-copy">
-                    <span className="kv-risk-title">
-                      {audit.weakList.length > 0
-                        ? `${audit.weakList.length} weak password${audit.weakList.length > 1 ? "s" : ""}`
-                        : "No weak passwords"}
-                    </span>
-                    <span className="kv-risk-desc">
-                      {audit.weakList.length > 0
-                        ? "Common words, patterns, or short passwords detected"
-                        : "All passwords meet offline zxcvbn strength targets"}
-                    </span>
-                  </div>
-                  <ForwardIcon className="win-icon-sm kv-risk-arrow" />
-                </button>
-
-                <button
-                  type="button"
-                  className="kv-risk-item"
-                  onClick={() =>
-                    audit.reusedList[0]
-                      ? onSelectEntry(audit.reusedList[0].id)
-                      : onNavigate("passwords")
-                  }
-                >
-                  <span
-                    className={`kv-risk-badge ${
-                      audit.reusedList.length > 0 ? "is-info" : "is-ok"
-                    }`}
-                  >
-                    {audit.reusedList.length}
-                  </span>
-                  <div className="kv-risk-copy">
-                    <span className="kv-risk-title">
-                      {audit.reusedList.length > 0
-                        ? `${audit.reusedList.length} reused password${audit.reusedList.length > 1 ? "s" : ""}`
-                        : "All passwords unique"}
-                    </span>
-                    <span className="kv-risk-desc">
-                      Cross-vault duplicate password audit
-                    </span>
-                  </div>
-                  <ForwardIcon className="win-icon-sm kv-risk-arrow" />
-                </button>
-              </div>
-            </div>
-          )}
+          {/* Summary Metrics */}
 
           {/* 2x2 Security Status Bars */}
           <div className="kv-audit-grid">
@@ -742,6 +563,13 @@ export default function HomeView({
               </div>
             )}
           </section>
+
+          <BrowserBridgeCard
+            vaultPrefs={vaultPrefs}
+            onUpdateVaultPrefs={onUpdateVaultPrefs}
+            onNavigate={onNavigate}
+            onShowToast={onShowToast}
+          />
         </>
       )}
     </section>

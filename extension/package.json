@@ -1,0 +1,27 @@
+{
+  "name": "onepass-extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OnePass Vault browser extension for Chrome and Firefox (Manifest V3)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "build:chrome": "tsc --noEmit && node scripts/build.mjs --target=chrome",
+    "build:firefox": "tsc --noEmit && node scripts/build.mjs --target=firefox",
+    "watch": "node scripts/build.mjs --watch"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.37",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.27.3",
+    "typescript": "^5.8.0",
+    "vite": "^8.4.2"
+  }
+}

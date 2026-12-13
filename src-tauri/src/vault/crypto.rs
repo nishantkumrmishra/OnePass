@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::models::{KeyfileMode, VaultEntry, VaultUiPrefs};
+use crate::models::{KeyfileMode, PinSealConfig, VaultEntry, VaultUiPrefs};
 use crate::vault::win_hello::{dpapi_protect, dpapi_unprotect};
 
 pub const KVLT_MAGIC: &[u8; 8] = b"KVLT\x01\x00\x00\x00";
@@ -69,6 +69,8 @@ pub struct KeySlots {
     pub keyfile_only: Option<WrappedKeySlot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hello_dpapi: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub pin_dpapi: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -473,6 +475,390 @@ pub fn unlock_vault_with_dpapi_slot(
     Ok((vault_key, header, payload))
 }
 
+#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase")]
+struct SealedRamPayload {
+    vault_key_b64: String,
+    #[zeroize(skip)]
+    header: KvltHeader,
+    #[zeroize(skip)]
+    payload: VaultPayload,
+}
+
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct PinSealedSession {
+    ephemeral_pub: [u8; 32],
+    ram_session_nonce: [u8; 32],
+    sealed_nonce: [u8; 24],
+    sealed_ciphertext: Vec<u8>,
+    pub pin_salt_b64: String,
+    pub enc_priv_nonce_b64: String,
+    pub enc_priv_b64: String,
+    pub pub_key_b64: String,
+    pub attempts_left: u8,
+}
+
+// Constant-time RFC 7748 Curve25519 (X25519) over GF(2^255 - 19)
+mod x25519_rfc7748 {
+    use zeroize::Zeroize;
+
+    type Gf = [i64; 16];
+
+    const GF_121665: Gf = [0xdb41, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    fn car25519(o: &mut Gf) {
+        for i in 0..16 {
+            o[i] += 1 << 16;
+            let c = o[i] >> 16;
+            if i < 15 {
+                o[i + 1] += c - 1;
+            } else {
+                o[0] += 38 * (c - 1);
+            }
+            o[i] -= c << 16;
+        }
+    }
+
+    fn sel25519(p: &mut Gf, q: &mut Gf, b: i64) {
+        let c = !(b - 1);
+        for i in 0..16 {
+            let t = c & (p[i] ^ q[i]);
+            p[i] ^= t;
+            q[i] ^= t;
+        }
+    }
+
+    fn unpack25519(o: &mut Gf, n: &[u8; 32]) {
+        for i in 0..16 {
+            o[i] = (n[2 * i] as i64) + ((n[2 * i + 1] as i64) << 8);
+        }
+        o[15] &= 0x7fff;
+    }
+
+    fn pack25519(o: &mut [u8; 32], n: &Gf) {
+        let mut t = *n;
+        car25519(&mut t);
+        car25519(&mut t);
+        car25519(&mut t);
+        let mut m = [0i64; 16];
+        for _ in 0..2 {
+            m[0] = t[0] - 0xffed;
+            for i in 1..15 {
+                m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1);
+                m[i - 1] &= 0xffff;
+            }
+            m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1);
+            let b = (m[15] >> 16) & 1;
+            m[14] &= 0xffff;
+            sel25519(&mut t, &mut m, 1 - b);
+        }
+        for i in 0..16 {
+            o[2 * i] = (t[i] & 0xff) as u8;
+            o[2 * i + 1] = (t[i] >> 8) as u8;
+        }
+    }
+
+    fn add(o: &mut Gf, a: &Gf, b: &Gf) {
+        for i in 0..16 {
+            o[i] = a[i] + b[i];
+        }
+    }
+
+    fn sub(o: &mut Gf, a: &Gf, b: &Gf) {
+        for i in 0..16 {
+            o[i] = a[i] - b[i];
+        }
+    }
+
+    fn mul(o: &mut Gf, a: &Gf, b: &Gf) {
+        let mut t = [0i64; 31];
+        for i in 0..16 {
+            for j in 0..16 {
+                t[i + j] += a[i] * b[j];
+            }
+        }
+        for i in 0..15 {
+            t[i] += 38 * t[i + 16];
+        }
+        o.copy_from_slice(&t[0..16]);
+        car25519(o);
+        car25519(o);
+    }
+
+    fn sq(o: &mut Gf, a: &Gf) {
+        mul(o, a, a);
+    }
+
+    fn inv25519(o: &mut Gf, i: &Gf) {
+        let mut c = *i;
+        let mut tmp = [0i64; 16];
+        for a in (0..=253).rev() {
+            sq(&mut tmp, &c);
+            c = tmp;
+            if a != 2 && a != 4 {
+                mul(&mut tmp, &c, i);
+                c = tmp;
+            }
+        }
+        *o = c;
+    }
+
+    pub fn scalarmult(n: &[u8; 32], p: &[u8; 32]) -> [u8; 32] {
+        let mut z = *n;
+        z[31] = (n[31] & 127) | 64;
+        z[0] &= 248;
+
+        let mut x = [0i64; 16];
+        unpack25519(&mut x, p);
+
+        let mut a = [0i64; 16];
+        let mut b = x;
+        let mut c = [0i64; 16];
+        let mut d = [0i64; 16];
+        let mut e = [0i64; 16];
+        let mut f = [0i64; 16];
+        a[0] = 1;
+        d[0] = 1;
+
+        for i in (0..=254).rev() {
+            let r = ((z[i >> 3] >> (i & 7)) & 1) as i64;
+            sel25519(&mut a, &mut b, r);
+            sel25519(&mut c, &mut d, r);
+            add(&mut e, &a, &c);
+            let a_copy = a;
+            sub(&mut a, &a_copy, &c);
+            add(&mut c, &b, &d);
+            let b_copy = b;
+            sub(&mut b, &b_copy, &d);
+            sq(&mut d, &e);
+            sq(&mut f, &a);
+            let a_copy2 = a;
+            mul(&mut a, &c, &a_copy2);
+            mul(&mut c, &b, &e);
+            add(&mut e, &a, &c);
+            let a_copy3 = a;
+            sub(&mut a, &a_copy3, &c);
+            sq(&mut b, &a);
+            sub(&mut c, &d, &f);
+            mul(&mut a, &c, &GF_121665);
+            let a_copy4 = a;
+            add(&mut a, &a_copy4, &d);
+            let c_copy = c;
+            mul(&mut c, &c_copy, &a);
+            mul(&mut a, &d, &f);
+            mul(&mut d, &b, &x);
+            sq(&mut b, &e);
+            sel25519(&mut a, &mut b, r);
+            sel25519(&mut c, &mut d, r);
+        }
+
+        let mut inv_c = [0i64; 16];
+        inv25519(&mut inv_c, &c);
+        mul(&mut f, &a, &inv_c);
+        let mut out = [0u8; 32];
+        pack25519(&mut out, &f);
+        z.zeroize();
+        out
+    }
+
+    pub fn public_from_secret(sk: &[u8; 32]) -> [u8; 32] {
+        let mut base = [0u8; 32];
+        base[0] = 9;
+        scalarmult(sk, &base)
+    }
+}
+
+pub fn create_pin_seal_config(pin: &str) -> Result<PinSealConfig, String> {
+    let clean = pin.trim();
+    if clean.len() < 4 || clean.len() > 12 {
+        return Err("PIN must be between 4 and 12 characters".to_string());
+    }
+
+    let mut priv_key = [0u8; 32];
+    OsRng.fill_bytes(&mut priv_key);
+    let pub_key = x25519_rfc7748::public_from_secret(&priv_key);
+
+    let mut salt = [0u8; 32];
+    OsRng.fill_bytes(&mut salt);
+    let kdf = KdfParams {
+        algorithm: "argon2id".to_string(),
+        m_cost_kib: 65_536,
+        t_cost: 3,
+        p_cost: 1,
+        salt_b64: B64.encode(salt),
+    };
+    let pin_kek = derive_password_kek(clean, &kdf)?;
+
+    let mut nonce_bytes = [0u8; 24];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let cipher = XChaCha20Poly1305::new((&pin_kek.0).into());
+    let ct = cipher
+        .encrypt(
+            XNonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: &priv_key,
+                aad: b"KVLT-PIN-PRIV-V1",
+            },
+        )
+        .map_err(|_| "Failed to encrypt PIN private key".to_string())?;
+    priv_key.zeroize();
+
+    Ok(PinSealConfig {
+        pub_key_b64: B64.encode(pub_key),
+        enc_priv_b64: B64.encode(ct),
+        enc_priv_nonce_b64: B64.encode(nonce_bytes),
+        pin_salt_b64: kdf.salt_b64,
+    })
+}
+
+fn derive_ram_pin_key(shared: &[u8; 32], ram_nonce: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"KVLT-RAM-PIN-SEAL-V1");
+    hasher.update(shared);
+    hasher.update(ram_nonce);
+    *hasher.finalize().as_bytes()
+}
+
+pub fn seal_session_for_pin(
+    pin_seal: &PinSealConfig,
+    vault_key: &VaultKey,
+    header: &KvltHeader,
+    payload: &VaultPayload,
+) -> Result<PinSealedSession, String> {
+    let pub_vec = B64
+        .decode(pin_seal.pub_key_b64.trim())
+        .map_err(|_| "Invalid PIN public key".to_string())?;
+    if pub_vec.len() != 32 {
+        return Err("Invalid PIN public key length".to_string());
+    }
+    let mut pin_pub = [0u8; 32];
+    pin_pub.copy_from_slice(&pub_vec);
+
+    let mut ephem_sk = [0u8; 32];
+    OsRng.fill_bytes(&mut ephem_sk);
+    let ephem_pub = x25519_rfc7748::public_from_secret(&ephem_sk);
+    let mut shared = x25519_rfc7748::scalarmult(&ephem_sk, &pin_pub);
+    ephem_sk.zeroize();
+
+    let mut ram_session_nonce = [0u8; 32];
+    OsRng.fill_bytes(&mut ram_session_nonce);
+    let mut seal_key = derive_ram_pin_key(&shared, &ram_session_nonce);
+    shared.zeroize();
+
+    let mut sealed_nonce = [0u8; 24];
+    OsRng.fill_bytes(&mut sealed_nonce);
+
+    let record = SealedRamPayload {
+        vault_key_b64: B64.encode(vault_key.0),
+        header: header.clone(),
+        payload: payload.clone(),
+    };
+    let mut pt = serde_json::to_vec(&record)
+        .map_err(|e| format!("Failed to serialize RAM session: {e}"))?;
+    let cipher = XChaCha20Poly1305::new((&seal_key).into());
+    seal_key.zeroize();
+    let ct = cipher
+        .encrypt(
+            XNonce::from_slice(&sealed_nonce),
+            Payload {
+                msg: pt.as_slice(),
+                aad: &ram_session_nonce,
+            },
+        )
+        .map_err(|_| "Failed to encrypt RAM session".to_string())?;
+    pt.zeroize();
+
+    Ok(PinSealedSession {
+        ephemeral_pub: ephem_pub,
+        ram_session_nonce,
+        sealed_nonce,
+        sealed_ciphertext: ct,
+        pin_salt_b64: pin_seal.pin_salt_b64.clone(),
+        enc_priv_nonce_b64: pin_seal.enc_priv_nonce_b64.clone(),
+        enc_priv_b64: pin_seal.enc_priv_b64.clone(),
+        pub_key_b64: pin_seal.pub_key_b64.clone(),
+        attempts_left: 5,
+    })
+}
+
+pub fn unseal_pin_session(
+    sealed: &PinSealedSession,
+    pin: &str,
+) -> Result<(VaultKey, KvltHeader, VaultPayload), String> {
+    let clean = pin.trim();
+    if clean.is_empty() {
+        return Err("Enter your Quick PIN".to_string());
+    }
+    let pin_kdf = KdfParams {
+        algorithm: "argon2id".to_string(),
+        m_cost_kib: 65_536,
+        t_cost: 3,
+        p_cost: 1,
+        salt_b64: sealed.pin_salt_b64.clone(),
+    };
+    let pin_kek = derive_password_kek(clean, &pin_kdf)?;
+    let nonce_vec = B64
+        .decode(sealed.enc_priv_nonce_b64.trim())
+        .map_err(|_| "Corrupted PIN nonce".to_string())?;
+    if nonce_vec.len() != 24 {
+        return Err("Invalid PIN nonce length".to_string());
+    }
+    let enc_priv = B64
+        .decode(sealed.enc_priv_b64.trim())
+        .map_err(|_| "Corrupted PIN key".to_string())?;
+    let cipher_priv = XChaCha20Poly1305::new((&pin_kek.0).into());
+    let mut priv_pt = cipher_priv
+        .decrypt(
+            XNonce::from_slice(&nonce_vec),
+            Payload {
+                msg: enc_priv.as_slice(),
+                aad: b"KVLT-PIN-PRIV-V1",
+            },
+        )
+        .map_err(|_| "Incorrect Quick PIN".to_string())?;
+    if priv_pt.len() != 32 {
+        priv_pt.zeroize();
+        return Err("Invalid PIN key length".to_string());
+    }
+    let mut pin_priv = [0u8; 32];
+    pin_priv.copy_from_slice(&priv_pt);
+    priv_pt.zeroize();
+
+    let mut shared = x25519_rfc7748::scalarmult(&pin_priv, &sealed.ephemeral_pub);
+    pin_priv.zeroize();
+    let mut seal_key = derive_ram_pin_key(&shared, &sealed.ram_session_nonce);
+    shared.zeroize();
+
+    let cipher_ram = XChaCha20Poly1305::new((&seal_key).into());
+    seal_key.zeroize();
+    let mut pt = cipher_ram
+        .decrypt(
+            XNonce::from_slice(&sealed.sealed_nonce),
+            Payload {
+                msg: sealed.sealed_ciphertext.as_slice(),
+                aad: &sealed.ram_session_nonce,
+            },
+        )
+        .map_err(|_| "Failed to unseal RAM session".to_string())?;
+    let record: SealedRamPayload = serde_json::from_slice(&pt)
+        .map_err(|_| "Corrupted sealed RAM session".to_string())?;
+    pt.zeroize();
+
+    let vk_bytes = B64
+        .decode(record.vault_key_b64.trim())
+        .map_err(|_| "Invalid vault key in RAM session".to_string())?;
+    if vk_bytes.len() != 32 {
+        return Err("Invalid vault key length in RAM session".to_string());
+    }
+    let mut vk_arr = [0u8; 32];
+    vk_arr.copy_from_slice(&vk_bytes);
+    Ok((
+        VaultKey(vk_arr),
+        record.header.clone(),
+        record.payload.clone(),
+    ))
+}
+
 fn decrypt_payload(
     vault_key: &VaultKey,
     header_bytes: &[u8],
@@ -720,5 +1106,53 @@ mod tests {
 
         let _ = fs::remove_file(&vault_path);
         let _ = fs::remove_file(vault_path.with_file_name("learned.kvlt.bak"));
+    }
+
+    fn hex_to_32(hex: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for i in 0..32 {
+            out[i] = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn x25519_matches_rfc7748_vectors() {
+        let alice_sk = hex_to_32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        let alice_expected_pk = hex_to_32("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+        let bob_sk = hex_to_32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        let bob_expected_pk = hex_to_32("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        let expected_shared = hex_to_32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+
+        let alice_pk = x25519_rfc7748::public_from_secret(&alice_sk);
+        let bob_pk = x25519_rfc7748::public_from_secret(&bob_sk);
+        assert_eq!(alice_pk, alice_expected_pk);
+        assert_eq!(bob_pk, bob_expected_pk);
+        assert_eq!(x25519_rfc7748::scalarmult(&alice_sk, &bob_pk), expected_shared);
+        assert_eq!(x25519_rfc7748::scalarmult(&bob_sk, &alice_pk), expected_shared);
+    }
+
+    #[test]
+    fn ram_pin_seal_roundtrip_and_wrong_pin_rejection() {
+        let vk = VaultKey::generate();
+        let hdr = KvltHeader {
+            version: KVLT_VERSION,
+            vault_id: "test-pin-seal".to_string(),
+            vault_name: "PIN Seal Vault".to_string(),
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
+            kdf: KdfParams::default(),
+            keyfile_mode: KeyfileMode::None,
+            slots: KeySlots::default(),
+        };
+        let payload = fast_test_payload();
+        let seal_cfg = create_pin_seal_config("482915").unwrap();
+        let sealed = seal_session_for_pin(&seal_cfg, &vk, &hdr, &payload).unwrap();
+
+        assert!(unseal_pin_session(&sealed, "000000").is_err());
+        let (vk2, hdr2, payload2) = unseal_pin_session(&sealed, "482915").unwrap();
+        assert_eq!(vk2.0, vk.0);
+        assert_eq!(hdr2.vault_id, hdr.vault_id);
+        assert_eq!(payload2.prefs.vault_path, payload.prefs.vault_path);
     }
 }

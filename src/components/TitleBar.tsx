@@ -366,20 +366,24 @@ export default function TitleBar({
         ) : (
           <span
             className={`vault-status-chip ${
-              vaultState === "locked" ? "is-locked" : ""
+              vaultState === "locked" || vaultState === "pin_locked" ? "is-locked" : ""
             }`}
           >
-            {vaultState === "locked" || vaultState === "needs_setup" ? (
+            {vaultState === "locked" ||
+            vaultState === "pin_locked" ||
+            vaultState === "needs_setup" ? (
               <VaultLockIcon className="win-icon-sm" />
             ) : (
               <VaultUnlockIcon className="win-icon-sm" />
             )}
             <span>
-              {vaultState === "locked"
-                ? "Locked"
-                : vaultState === "needs_setup"
-                  ? "Setup"
-                  : "Unlocked"}
+              {vaultState === "pin_locked"
+                ? "PIN Locked"
+                : vaultState === "locked"
+                  ? "Locked"
+                  : vaultState === "needs_setup"
+                    ? "Setup"
+                    : "Unlocked"}
             </span>
           </span>
         )}

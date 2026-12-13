@@ -1,8 +1,8 @@
 export type ThemePreference = "dark" | "light" | "system";
 export type CornerStyle = "rounded" | "sharp";
 
-export type MainNavView = "home" | "passwords" | "generate" | "settings";
-export type NavIconId = "home" | "passwords" | "generate";
+export type MainNavView = "home" | "passwords" | "security" | "generate" | "settings";
+export type NavIconId = "home" | "passwords" | "security" | "generate";
 
 export interface NavItemMeta {
   id: MainNavView;
@@ -123,7 +123,7 @@ export interface VaultUiPrefs {
   vaultPath: string;
   runInTray: boolean;
   offlineLeakMonitoring: boolean;
-  autoLockTimeout: "5m" | "15m" | "minimize" | "never";
+  autoLockTimeout: "1m" | "5m" | "10m" | "15m" | "minimize" | "never";
   timeoutAction: "lock" | "logout";
   clearClipboard: "30s" | "60s" | "5m" | "off";
   unlockBiometrics: boolean;
@@ -149,9 +149,21 @@ export interface VaultUiPrefs {
   lastBackupAt?: string;
   lastBreachScanAt?: string;
   generatorConfig?: GeneratorConfig;
+  pinSeal?: {
+    pubKeyB64: string;
+    encPrivB64: string;
+    encPrivNonceB64: string;
+    pinSaltB64: string;
+  } | null;
+  showExtensionPrompt?: boolean;
 }
 
-export type VaultSessionState = "loading" | "needs_setup" | "locked" | "unlocked";
+export type VaultSessionState =
+  | "loading"
+  | "needs_setup"
+  | "locked"
+  | "pin_locked"
+  | "unlocked";
 export type KeyfileMode = "none" | "composite" | "standalone";
 export type ImportConflictMode = "skip" | "keep_both" | "overwrite";
 
@@ -165,6 +177,8 @@ export interface VaultStatusInfo {
   detectedKeyfiles: string[];
   detectedVaults: string[];
   hasQuickUnlock: boolean;
+  hasPinUnlock: boolean;
+  hasPinConfigured?: boolean;
   helloAvailable: boolean;
   entryCount: number | null;
   updatedAt: string | null;
@@ -206,4 +220,16 @@ export interface ImportApplyResult {
   skipped: number;
   updated: number;
   entries: VaultEntry[];
+}
+
+export interface BrowserBridgeStatus {
+  installed: boolean;
+  chromeRegistered: boolean;
+  edgeRegistered: boolean;
+  firefoxRegistered: boolean;
+  nmhBinaryFound: boolean;
+  nmhBinaryPath: string;
+  chromeManifestPath: string;
+  firefoxManifestPath: string;
+  allowedOrigins: string[];
 }

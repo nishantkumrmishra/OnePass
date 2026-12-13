@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  BrowserBridgeStatus,
   CreateVaultRequest,
   ImportApplyResult,
   ImportConflictMode,
@@ -68,8 +69,24 @@ export const vaultClient = {
     return invoke<UnlockedVaultBundle>("vault_unlock_hello");
   },
 
+  unlockWithPin(pin: string): Promise<UnlockedVaultBundle> {
+    return invoke<UnlockedVaultBundle>("vault_unlock_pin", { pin });
+  },
+
+  setPin(pin: string): Promise<VaultStatusInfo> {
+    return invoke<VaultStatusInfo>("vault_set_pin", { pin });
+  },
+
+  clearPin(): Promise<VaultStatusInfo> {
+    return invoke<VaultStatusInfo>("vault_clear_pin");
+  },
+
   lockVault(): Promise<VaultStatusInfo> {
     return invoke<VaultStatusInfo>("vault_lock");
+  },
+
+  fullLockVault(): Promise<VaultStatusInfo> {
+    return invoke<VaultStatusInfo>("vault_full_lock");
   },
 
   getBundle(): Promise<UnlockedVaultBundle> {
@@ -166,5 +183,21 @@ export const vaultClient = {
 
   checkHelloAvailable(): Promise<boolean> {
     return invoke<boolean>("vault_check_hello_available");
+  },
+
+  getBrowserBridgeStatus(): Promise<BrowserBridgeStatus> {
+    return invoke<BrowserBridgeStatus>("browser_bridge_status");
+  },
+
+  installBrowserBridge(
+    customExtensionId?: string | null,
+  ): Promise<BrowserBridgeStatus> {
+    return invoke<BrowserBridgeStatus>("install_browser_bridge", {
+      customExtensionId: customExtensionId ?? null,
+    });
+  },
+
+  uninstallBrowserBridge(): Promise<BrowserBridgeStatus> {
+    return invoke<BrowserBridgeStatus>("uninstall_browser_bridge");
   },
 };

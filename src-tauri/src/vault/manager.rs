@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -13,10 +14,11 @@ use crate::models::{
     VaultStatusInfo, VaultUiPrefs,
 };
 use crate::vault::crypto::{
-    atomic_write_bytes, build_header_slots, create_new_vault_file, generate_keyfile_document,
-    read_keyfile_secret, read_vault_header, unlock_vault_with_credentials,
-    unlock_vault_with_dpapi_slot, write_keyfile_to_path, write_vault_file, KdfParams, KvltHeader,
-    VaultKey, VaultPayload,
+    atomic_write_bytes, build_header_slots, create_new_vault_file, create_pin_seal_config,
+    generate_keyfile_document, read_keyfile_secret, read_vault_header, seal_session_for_pin,
+    unlock_vault_with_credentials, unlock_vault_with_dpapi_slot, unseal_pin_session,
+    write_keyfile_to_path, write_vault_file, KdfParams, KvltHeader, PinSealedSession, VaultKey,
+    VaultPayload,
 };
 use crate::vault::importer::{apply_imported_entries, preview_import_file};
 use crate::vault::win_hello::{is_hello_available, request_hello_verification};
@@ -30,6 +32,8 @@ struct VaultConfig {
     active_vault_path: Option<String>,
     #[serde(default)]
     last_keyfile_path: Option<String>,
+    #[serde(default)]
+    pin_failures: HashMap<String, u8>,
 }
 
 pub struct UnlockedVault {
@@ -42,6 +46,7 @@ pub struct UnlockedVault {
 pub struct VaultSession {
     pub active_path: Option<PathBuf>,
     pub unlocked: Option<UnlockedVault>,
+    pub pin_locked: Option<PinSealedSession>,
 }
 
 impl Default for VaultSession {
@@ -49,6 +54,7 @@ impl Default for VaultSession {
         Self {
             active_path: None,
             unlocked: None,
+            pin_locked: None,
         }
     }
 }
@@ -230,10 +236,49 @@ fn build_status(app: &AppHandle, session: &mut VaultSession) -> VaultStatusInfo 
             detected_keyfiles,
             detected_vaults,
             has_quick_unlock: unlocked.header.slots.hello_dpapi.is_some(),
+            has_pin_unlock: false,
+            has_pin_configured: unlocked.payload.prefs.pin_seal.is_some(),
             hello_available: hello_avail,
             entry_count: Some(unlocked.payload.entries.len()),
             updated_at: Some(unlocked.header.updated_at.clone()),
             kdf_summary: Some(format_kdf_summary(&unlocked.header.kdf)),
+        };
+    }
+
+    if let Some(ref sealed_pin) = session.pin_locked {
+        let active_pb = session.active_path.clone();
+        let path_str = active_pb.as_ref().map(|p| p.to_string_lossy().to_string());
+        let hdr_opt = active_pb.as_deref().and_then(|p| read_vault_header(p).ok());
+        let km = hdr_opt
+            .as_ref()
+            .map(|h| h.keyfile_mode.clone())
+            .unwrap_or(KeyfileMode::None);
+        let (suggested_keyfile_path, detected_keyfiles, detected_vaults) =
+            collect_detected_files(app, active_pb.as_deref(), &cfg, &km);
+        let pin_ready = sealed_pin.attempts_left > 0;
+        return VaultStatusInfo {
+            state: if pin_ready {
+                "pin_locked".to_string()
+            } else {
+                "locked".to_string()
+            },
+            vault_path: path_str,
+            vault_name: hdr_opt.as_ref().map(|h| h.vault_name.clone()),
+            default_vault_dir: def_dir,
+            keyfile_mode: km,
+            suggested_keyfile_path,
+            detected_keyfiles,
+            detected_vaults,
+            has_quick_unlock: hdr_opt
+                .as_ref()
+                .map(|h| h.slots.hello_dpapi.is_some())
+                .unwrap_or(false),
+            has_pin_unlock: pin_ready,
+            has_pin_configured: pin_ready,
+            hello_available: hello_avail,
+            entry_count: None,
+            updated_at: hdr_opt.as_ref().map(|h| h.updated_at.clone()),
+            kdf_summary: hdr_opt.as_ref().map(|h| format_kdf_summary(&h.kdf)),
         };
     }
 
@@ -252,6 +297,8 @@ fn build_status(app: &AppHandle, session: &mut VaultSession) -> VaultStatusInfo 
                     detected_keyfiles,
                     detected_vaults,
                     has_quick_unlock: hdr.slots.hello_dpapi.is_some(),
+                    has_pin_unlock: false,
+                    has_pin_configured: false,
                     hello_available: hello_avail,
                     entry_count: None,
                     updated_at: Some(hdr.updated_at),
@@ -274,6 +321,8 @@ fn build_status(app: &AppHandle, session: &mut VaultSession) -> VaultStatusInfo 
                     detected_keyfiles,
                     detected_vaults,
                     has_quick_unlock: false,
+                    has_pin_unlock: false,
+                    has_pin_configured: false,
                     hello_available: hello_avail,
                     entry_count: None,
                     updated_at: None,
@@ -294,6 +343,8 @@ fn build_status(app: &AppHandle, session: &mut VaultSession) -> VaultStatusInfo 
             detected_keyfiles,
             detected_vaults,
             has_quick_unlock: false,
+            has_pin_unlock: false,
+            has_pin_configured: false,
             hello_available: hello_avail,
             entry_count: None,
             updated_at: None,
@@ -304,7 +355,31 @@ fn build_status(app: &AppHandle, session: &mut VaultSession) -> VaultStatusInfo 
 
 pub fn lock_session_now(app: &AppHandle, state: &VaultState) -> VaultStatusInfo {
     let mut guard = state.0.lock().unwrap();
-    guard.unlocked = None; // Drops VaultKey -> ZeroizeOnDrop wipes key material
+    if let Some(unlocked) = guard.unlocked.take() {
+        let allow_pin_seal = unlocked.payload.prefs.timeout_action != "logout";
+        if allow_pin_seal {
+            if let Some(ref seal_cfg) = unlocked.payload.prefs.pin_seal {
+                if let Ok(sealed) = seal_session_for_pin(
+                    seal_cfg,
+                    &unlocked.key,
+                    &unlocked.header,
+                    &unlocked.payload,
+                ) {
+                    guard.pin_locked = Some(sealed);
+                }
+            }
+        }
+    }
+    let status = build_status(app, &mut guard);
+    drop(guard);
+    let _ = app.emit("vault-locked", &status);
+    status
+}
+
+pub fn full_lock_session_now(app: &AppHandle, state: &VaultState) -> VaultStatusInfo {
+    let mut guard = state.0.lock().unwrap();
+    guard.unlocked = None;
+    guard.pin_locked = None;
     let status = build_status(app, &mut guard);
     drop(guard);
     let _ = app.emit("vault-locked", &status);
@@ -317,7 +392,9 @@ pub fn check_auto_lock_tick(app: &AppHandle) {
         let guard = state.0.lock().unwrap();
         if let Some(ref unlocked) = guard.unlocked {
             let secs: Option<u64> = match unlocked.payload.prefs.auto_lock_timeout.as_str() {
+                "1m" => Some(60),
                 "5m" => Some(5 * 60),
+                "10m" => Some(10 * 60),
                 "15m" => Some(15 * 60),
                 _ => None,
             };
@@ -516,11 +593,13 @@ pub async fn vault_create(
         &VaultConfig {
             active_vault_path: Some(vault_path.to_string_lossy().to_string()),
             last_keyfile_path: saved_keyfile_path,
+            pin_failures: HashMap::new(),
         },
     )?;
 
     let mut guard = state.0.lock().unwrap();
     guard.active_path = Some(vault_path);
+    guard.pin_locked = None;
     guard.unlocked = Some(UnlockedVault {
         key: vault_key,
         header,
@@ -567,12 +646,14 @@ pub async fn vault_unlock(
     if let Some(kf) = kf_pb_for_cfg {
         cfg.last_keyfile_path = Some(kf.to_string_lossy().to_string());
     }
+    cfg.pin_failures.remove(&header.vault_id);
     let _ = save_config(&app, &cfg);
 
     payload.prefs.vault_path = vault_path.to_string_lossy().to_string();
 
     let mut guard = state.0.lock().unwrap();
     guard.active_path = Some(vault_path);
+    guard.pin_locked = None;
     guard.unlocked = Some(UnlockedVault {
         key: vault_key,
         header,
@@ -585,6 +666,214 @@ pub async fn vault_unlock(
         entries: payload.entries,
         prefs: payload.prefs,
     })
+}
+
+fn unlock_pin_core(app: &AppHandle, pin: &str) -> Result<(PathBuf, VaultKey, KvltHeader, VaultPayload), String> {
+    let state = app.state::<VaultState>();
+    let mut guard = state.0.lock().unwrap();
+    let active_path = guard
+        .active_path
+        .clone()
+        .ok_or_else(|| "No active vault found.".to_string())?;
+    let sealed = guard
+        .pin_locked
+        .as_mut()
+        .ok_or_else(|| "Master Password is required to unlock your account.".to_string())?;
+
+    if sealed.attempts_left == 0 {
+        guard.pin_locked = None;
+        return Err("Session PIN locked after 5 failed attempts. Enter your Master Password.".to_string());
+    }
+
+    match unseal_pin_session(sealed, pin) {
+        Ok((vk, hdr, payload)) => {
+            guard.pin_locked = None;
+            Ok((active_path, vk, hdr, payload))
+        }
+        Err(err) => {
+            sealed.attempts_left = sealed.attempts_left.saturating_sub(1);
+            let remaining = sealed.attempts_left;
+            if remaining == 0 {
+                guard.pin_locked = None;
+                drop(guard);
+                let _ = app.emit("vault-locked", &sync_get_status(app));
+                return Err("Incorrect PIN. Session wiped after 5 attempts — enter your Master Password.".to_string());
+            }
+            Err(format!("{err} ({remaining} attempt{} left)", if remaining == 1 { "" } else { "s" }))
+        }
+    }
+}
+
+fn commit_unlocked_session(
+    app: &AppHandle,
+    vault_path: PathBuf,
+    vault_key: VaultKey,
+    header: KvltHeader,
+    mut payload: VaultPayload,
+    emit_unlock_event: bool,
+) -> UnlockedVaultBundle {
+    payload.prefs.vault_path = vault_path.to_string_lossy().to_string();
+    let state = app.state::<VaultState>();
+    let mut guard = state.0.lock().unwrap();
+    guard.active_path = Some(vault_path);
+    guard.pin_locked = None;
+    guard.unlocked = Some(UnlockedVault {
+        key: vault_key,
+        header,
+        payload: payload.clone(),
+        last_activity: Instant::now(),
+    });
+    let status = build_status(app, &mut guard);
+    drop(guard);
+    if emit_unlock_event {
+        let _ = app.emit("vault-unlocked", ());
+    }
+    UnlockedVaultBundle {
+        status,
+        entries: payload.entries,
+        prefs: payload.prefs,
+    }
+}
+
+pub fn sync_get_status(app: &AppHandle) -> VaultStatusInfo {
+    let state = app.state::<VaultState>();
+    let mut guard = state.0.lock().unwrap();
+    build_status(app, &mut guard)
+}
+
+pub fn sync_lock(app: &AppHandle) -> VaultStatusInfo {
+    let state = app.state::<VaultState>();
+    lock_session_now(app, &state)
+}
+
+pub fn sync_full_lock(app: &AppHandle) -> VaultStatusInfo {
+    let state = app.state::<VaultState>();
+    full_lock_session_now(app, &state)
+}
+
+pub fn sync_unlock_with_password(app: &AppHandle, password: &str) -> Result<VaultStatusInfo, String> {
+    let vault_path = {
+        let state = app.state::<VaultState>();
+        let mut guard = state.0.lock().unwrap();
+        resolve_active_vault_path(app, &mut guard)
+            .ok_or_else(|| "No active vault found. Create or open a vault in OnePass Desktop first.".to_string())?
+    };
+    let mut cfg = load_config(app);
+    let kf_pb = cfg
+        .last_keyfile_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let pw_opt = if password.is_empty() { None } else { Some(password) };
+    let (vault_key, header, payload) =
+        unlock_vault_with_credentials(&vault_path, pw_opt, kf_pb.as_deref())?;
+    cfg.active_vault_path = Some(vault_path.to_string_lossy().to_string());
+    cfg.pin_failures.remove(&header.vault_id);
+    let _ = save_config(app, &cfg);
+    Ok(commit_unlocked_session(app, vault_path, vault_key, header, payload, true).status)
+}
+
+pub fn sync_unlock_with_pin(app: &AppHandle, pin: &str) -> Result<VaultStatusInfo, String> {
+    let (vault_path, vault_key, header, payload) = unlock_pin_core(app, pin)?;
+    Ok(commit_unlocked_session(app, vault_path, vault_key, header, payload, true).status)
+}
+
+pub fn sync_unlock_with_hello(app: &AppHandle) -> Result<VaultStatusInfo, String> {
+    let vault_path = {
+        let state = app.state::<VaultState>();
+        let mut guard = state.0.lock().unwrap();
+        resolve_active_vault_path(app, &mut guard)
+            .ok_or_else(|| "No active vault found.".to_string())?
+    };
+    request_hello_verification("Unlock your OnePass encrypted password vault")?;
+    let (vault_key, header, payload) = unlock_vault_with_dpapi_slot(&vault_path)?;
+    let mut cfg = load_config(app);
+    cfg.pin_failures.remove(&header.vault_id);
+    let _ = save_config(app, &cfg);
+    Ok(commit_unlocked_session(app, vault_path, vault_key, header, payload, true).status)
+}
+
+pub fn sync_list_entries(app: &AppHandle) -> Result<Vec<VaultEntry>, String> {
+    let state = app.state::<VaultState>();
+    let mut guard = state.0.lock().unwrap();
+    let unlocked = guard
+        .unlocked
+        .as_mut()
+        .ok_or_else(|| "Vault is locked".to_string())?;
+    unlocked.last_activity = Instant::now();
+    Ok(unlocked.payload.entries.clone())
+}
+
+pub fn sync_save_entry(app: &AppHandle, mut entry: VaultEntry) -> Result<VaultEntry, String> {
+    let state = app.state::<VaultState>();
+    let mut guard = state.0.lock().unwrap();
+    let path = guard
+        .active_path
+        .clone()
+        .ok_or_else(|| "No active vault path".to_string())?;
+    let unlocked = guard
+        .unlocked
+        .as_mut()
+        .ok_or_else(|| "Vault is locked".to_string())?;
+    unlocked.last_activity = Instant::now();
+
+    let now = Utc::now().to_rfc3339();
+    if entry.id.trim().is_empty() {
+        entry.id = uuid::Uuid::new_v4().to_string();
+    }
+    entry.updated_at = Some(now.clone());
+
+    if let Some(pos) = unlocked
+        .payload
+        .entries
+        .iter()
+        .position(|item| item.id == entry.id)
+    {
+        if entry.created_at.as_deref().unwrap_or("").is_empty() {
+            entry.created_at = unlocked.payload.entries[pos]
+                .created_at
+                .clone()
+                .or_else(|| Some(now));
+        }
+        unlocked.payload.entries[pos] = entry.clone();
+    } else {
+        if entry.created_at.as_deref().unwrap_or("").is_empty() {
+            entry.created_at = Some(now);
+        }
+        unlocked.payload.entries.push(entry.clone());
+    }
+
+    unlocked.header.updated_at = Utc::now().to_rfc3339();
+    write_vault_file(&path, &unlocked.key, &unlocked.header, &unlocked.payload)?;
+    drop(guard);
+    let _ = app.emit("vault-entries-updated", ());
+    Ok(entry)
+}
+
+pub fn sync_delete_entry(app: &AppHandle, entry_id: &str) -> Result<(), String> {
+    let state = app.state::<VaultState>();
+    let mut guard = state.0.lock().unwrap();
+    let path = guard
+        .active_path
+        .clone()
+        .ok_or_else(|| "No active vault path".to_string())?;
+    let unlocked = guard
+        .unlocked
+        .as_mut()
+        .ok_or_else(|| "Vault is locked".to_string())?;
+    unlocked.last_activity = Instant::now();
+
+    let prev_len = unlocked.payload.entries.len();
+    unlocked.payload.entries.retain(|item| item.id != entry_id);
+    if unlocked.payload.entries.len() == prev_len {
+        return Err("Entry not found".to_string());
+    }
+    unlocked.header.updated_at = Utc::now().to_rfc3339();
+    write_vault_file(&path, &unlocked.key, &unlocked.header, &unlocked.payload)?;
+    drop(guard);
+    let _ = app.emit("vault-entries-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -606,10 +895,15 @@ pub async fn vault_unlock_hello(
     .await
     .map_err(|e| e.to_string())??;
 
+    let mut cfg = load_config(&app);
+    cfg.pin_failures.remove(&header.vault_id);
+    let _ = save_config(&app, &cfg);
+
     payload.prefs.vault_path = vault_path.to_string_lossy().to_string();
 
     let mut guard = state.0.lock().unwrap();
     guard.active_path = Some(vault_path);
+    guard.pin_locked = None;
     guard.unlocked = Some(UnlockedVault {
         key: vault_key,
         header,
@@ -625,8 +919,102 @@ pub async fn vault_unlock_hello(
 }
 
 #[tauri::command]
+pub async fn vault_unlock_pin(
+    app: AppHandle,
+    pin: String,
+) -> Result<UnlockedVaultBundle, String> {
+    let app_clone = app.clone();
+    let (vault_path, vault_key, header, payload) = tauri::async_runtime::spawn_blocking(move || {
+        unlock_pin_core(&app_clone, &pin)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(commit_unlocked_session(&app, vault_path, vault_key, header, payload, false))
+}
+
+#[tauri::command]
+pub async fn vault_set_pin(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    pin: String,
+) -> Result<VaultStatusInfo, String> {
+    let (vault_key, mut header, mut payload, active_path) = {
+        let guard = state.0.lock().unwrap();
+        let active_path = guard
+            .active_path
+            .clone()
+            .ok_or_else(|| "No active vault".to_string())?;
+        let unlocked = guard
+            .unlocked
+            .as_ref()
+            .ok_or_else(|| "Unlock with your Master Password before setting a Session PIN".to_string())?;
+        (
+            unlocked.key.clone(),
+            unlocked.header.clone(),
+            unlocked.payload.clone(),
+            active_path,
+        )
+    };
+
+    let pin_seal = tauri::async_runtime::spawn_blocking(move || create_pin_seal_config(&pin))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    header.slots.pin_dpapi = None;
+    header.updated_at = Utc::now().to_rfc3339();
+    payload.prefs.unlock_pin = true;
+    payload.prefs.pin_seal = Some(pin_seal);
+
+    write_vault_file(&active_path, &vault_key, &header, &payload)?;
+
+    let mut cfg = load_config(&app);
+    cfg.pin_failures.remove(&header.vault_id);
+    let _ = save_config(&app, &cfg);
+
+    let mut guard = state.0.lock().unwrap();
+    if let Some(ref mut unlocked) = guard.unlocked {
+        unlocked.header = header;
+        unlocked.payload.prefs = payload.prefs;
+        unlocked.last_activity = Instant::now();
+    }
+    Ok(build_status(&app, &mut guard))
+}
+
+#[tauri::command]
+pub fn vault_clear_pin(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+) -> Result<VaultStatusInfo, String> {
+    let mut guard = state.0.lock().unwrap();
+    let active_path = guard
+        .active_path
+        .clone()
+        .ok_or_else(|| "No active vault".to_string())?;
+    guard.pin_locked = None;
+    {
+        let unlocked = guard
+            .unlocked
+            .as_mut()
+            .ok_or_else(|| "Unlock the vault before removing Session PIN".to_string())?;
+        unlocked.header.slots.pin_dpapi = None;
+        unlocked.header.updated_at = Utc::now().to_rfc3339();
+        unlocked.payload.prefs.unlock_pin = false;
+        unlocked.payload.prefs.pin_seal = None;
+        unlocked.last_activity = Instant::now();
+        write_vault_file(&active_path, &unlocked.key, &unlocked.header, &unlocked.payload)?;
+    }
+    Ok(build_status(&app, &mut guard))
+}
+
+#[tauri::command]
 pub fn vault_lock(app: AppHandle, state: State<'_, VaultState>) -> VaultStatusInfo {
     lock_session_now(&app, &state)
+}
+
+#[tauri::command]
+pub fn vault_full_lock(app: AppHandle, state: State<'_, VaultState>) -> VaultStatusInfo {
+    full_lock_session_now(&app, &state)
 }
 
 #[tauri::command]
@@ -755,10 +1143,12 @@ pub fn vault_switch_path(
             } else {
                 None
             },
+            pin_failures: prev_cfg.pin_failures,
         },
     )?;
     let mut guard = state.0.lock().unwrap();
     guard.unlocked = None; // Always lock old session when switching vaults
+    guard.pin_locked = None;
     guard.active_path = Some(pb);
     Ok(build_status(&app, &mut guard))
 }
@@ -910,6 +1300,7 @@ pub async fn vault_change_master_security(
     header.kdf = new_kdf;
     header.keyfile_mode = keyfile_mode;
     header.slots = slots;
+    header.slots.pin_dpapi = None;
     header.updated_at = Utc::now().to_rfc3339();
     payload.prefs.unlock_biometrics = enable_hello;
 

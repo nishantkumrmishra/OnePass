@@ -16,6 +16,7 @@ import {
   KeyIcon,
   MoonIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   SidebarCollapseIcon,
   SunIcon,
 } from "./components/WinIcons";
@@ -229,10 +230,10 @@ export default function App() {
       });
   }, [isTauri, applyUnlockedBundle]);
 
-  // Listen to backend auto-lock / tray lock events
+  // Listen to backend auto-lock / tray lock / extension bridge events
   useEffect(() => {
     if (!isTauri) return;
-    let unlisten: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
     listen<VaultStatusInfo>("vault-locked", (event) => {
       if (genPrefsSaveTimerRef.current !== null) {
         window.clearTimeout(genPrefsSaveTimerRef.current);
@@ -247,13 +248,41 @@ export default function App() {
       setVaultState(event.payload.state);
     })
       .then((fn) => {
-        unlisten = fn;
+        unlisteners.push(fn);
       })
       .catch(() => {});
+
+    listen("vault-unlocked", () => {
+      void vaultClient
+        .getBundle()
+        .then(applyUnlockedBundle)
+        .catch(() => {});
+    })
+      .then((fn) => {
+        unlisteners.push(fn);
+      })
+      .catch(() => {});
+
+    listen("vault-entries-updated", () => {
+      void vaultClient
+        .getBundle()
+        .then((bundle) => {
+          setVaultStatus(bundle.status);
+          setEntries(bundle.entries);
+          setVaultPrefs(bundle.prefs);
+          vaultPrefsRef.current = bundle.prefs;
+        })
+        .catch(() => {});
+    })
+      .then((fn) => {
+        unlisteners.push(fn);
+      })
+      .catch(() => {});
+
     return () => {
-      unlisten?.();
+      unlisteners.forEach((fn) => fn());
     };
-  }, [isTauri]);
+  }, [isTauri, applyUnlockedBundle]);
 
   // Track user activity to keep auto-lock timer fresh while active
   useEffect(() => {
@@ -534,6 +563,11 @@ export default function App() {
         }
         if (e.key === "3") {
           e.preventDefault();
+          navigateTo("security");
+          return;
+        }
+        if (e.key === "4") {
+          e.preventDefault();
           navigateTo("generate");
           return;
         }
@@ -605,6 +639,8 @@ export default function App() {
         return <HomeIcon className="nav-icon" />;
       case "passwords":
         return <KeyIcon className="nav-icon" />;
+      case "security":
+        return <ShieldCheckIcon className="nav-icon" />;
       case "generate":
         return <GenerateIcon className="nav-icon" />;
     }
@@ -672,7 +708,7 @@ export default function App() {
         />
       )}
 
-      {vaultState === "locked" && vaultStatus && (
+      {(vaultState === "locked" || vaultState === "pin_locked") && vaultStatus && (
         <LockScreen
           status={vaultStatus}
           onUnlocked={applyUnlockedBundle}
@@ -813,6 +849,10 @@ export default function App() {
                 }}
                 onShowToast={showToast}
               />
+            )}
+
+            {activeNav === "security" && (
+              <section className="shell-view" aria-label="Security" />
             )}
 
             {activeNav === "generate" && (

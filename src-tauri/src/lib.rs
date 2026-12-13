@@ -1,3 +1,4 @@
+mod bridge;
 mod models;
 mod settings;
 mod vault;
@@ -10,12 +11,13 @@ use tauri::{
     AppHandle, Manager, WindowEvent,
 };
 use vault::manager::{
-    check_auto_lock_tick, lock_session_now, should_run_in_tray, vault_apply_import,
-    vault_backup_to_path, vault_browse_folder, vault_browse_open_file, vault_browse_save_file,
-    vault_change_master_security, vault_check_hello_available, vault_create, vault_get_bundle,
-    vault_get_status, vault_lock, vault_move_location, vault_preview_import, vault_rename_and_migrate, vault_save_entries,
-    vault_save_entries_and_prefs, vault_save_prefs, vault_switch_path, vault_touch_activity,
-    vault_unlock, vault_unlock_hello, VaultState,
+    check_auto_lock_tick, full_lock_session_now, lock_session_now, should_run_in_tray,
+    vault_apply_import, vault_backup_to_path, vault_browse_folder, vault_browse_open_file,
+    vault_browse_save_file, vault_change_master_security, vault_check_hello_available,
+    vault_clear_pin, vault_create, vault_full_lock, vault_get_bundle, vault_get_status, vault_lock,
+    vault_move_location, vault_preview_import, vault_rename_and_migrate, vault_save_entries,
+    vault_save_entries_and_prefs, vault_save_prefs, vault_set_pin, vault_switch_path,
+    vault_touch_activity, vault_unlock, vault_unlock_hello, vault_unlock_pin, VaultState,
 };
 
 #[tauri::command]
@@ -126,7 +128,7 @@ pub fn run() {
                     }
                     "tray_quit" => {
                         let st = app_handle.state::<VaultState>();
-                        let _ = lock_session_now(app_handle, &st);
+                        let _ = full_lock_session_now(app_handle, &st);
                         app_handle.exit(0);
                     }
                     _ => {}
@@ -147,10 +149,19 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
-            // Background idle auto-lock monitor
+            if std::env::args().any(|a| a == "--tray") {
+                if let Some(win) = tauri::Manager::get_webview_window(app, "main") {
+                    let _ = win.hide();
+                }
+            }
+
+            bridge::start_pipe_server(app.handle().clone());
+            bridge::ensure_registered_on_startup(app.handle().clone());
+
+            // Background idle auto-lock monitor (checks every 10s so 1m/5m/10m/15m lock promptly)
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
+                std::thread::sleep(Duration::from_secs(10));
                 check_auto_lock_tick(&handle);
             });
 
@@ -169,7 +180,7 @@ pub fn run() {
                     let _ = window.hide();
                 } else {
                     let st = app.state::<VaultState>();
-                    let _ = lock_session_now(app, &st);
+                    let _ = full_lock_session_now(app, &st);
                 }
             }
         })
@@ -184,7 +195,11 @@ pub fn run() {
             vault_create,
             vault_unlock,
             vault_unlock_hello,
+            vault_unlock_pin,
+            vault_set_pin,
+            vault_clear_pin,
             vault_lock,
+            vault_full_lock,
             vault_get_bundle,
             vault_save_entries,
             vault_save_prefs,
@@ -199,6 +214,9 @@ pub fn run() {
             vault_touch_activity,
             vault_check_hello_available,
             check_hibp_prefix,
+            bridge::browser_bridge_status,
+            bridge::install_browser_bridge,
+            bridge::uninstall_browser_bridge,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
